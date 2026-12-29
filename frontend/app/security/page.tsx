@@ -1,11 +1,31 @@
+import type { Metadata } from "next";
 import { Shield, KeyRound, Database, Lock, Server, FileCheck2, ArrowRight } from "lucide-react";
 import Navbar from "../components/Navbar";
 import Footer from "../components/Footer";
+import { JsonLd } from "../components/JsonLd";
 import { Badge } from "@/components/ui/badge";
 import { PageHeroBlueprint } from "../components/blueprint/PageHeroBlueprint";
 import { ScrollReveal } from "../components/blueprint/ScrollReveal";
 import { ClosingCta } from "../components/landing/ClosingCta";
 import { Button } from "@/components/ui/button";
+import { createBreadcrumbSchema, createPageMetadata } from "../lib/seo";
+
+export const metadata: Metadata = createPageMetadata({
+  title: "Security & Privacy — Browser-Only BYOK",
+  description:
+    "Learn how GitDecode secures source code with Supabase JWT verification, browser-only BYOK API keys, PostgreSQL Row-Level Security, and TLS 1.3 encryption in transit.",
+  path: "/security",
+  keywords: [
+    "GitDecode security",
+    "BYOK code analysis",
+    "private repository security",
+  ],
+});
+
+const breadcrumb = createBreadcrumbSchema([
+  { name: "Home", path: "/" },
+  { name: "Security", path: "/security" },
+]);
 
 const PILLARS = [
   {
@@ -91,6 +111,7 @@ const PILLARS = [
 export default function SecurityPage() {
   return (
     <div className="flex min-h-dvh flex-col bg-[var(--bg-surface)]">
+      <JsonLd data={breadcrumb} />
       <Navbar />
       <main id="main-content" className="flex-1 pt-[var(--navbar-height)]">
         {/* Emerald Wash Hero with 3D Isometric Keyboard (SECURITY key highlighted) */}

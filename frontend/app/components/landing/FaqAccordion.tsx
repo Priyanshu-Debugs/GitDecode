@@ -1,34 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import { HOME_FAQS } from "@/app/lib/seo";
 import { EyebrowChip } from "../blueprint/BlueprintPrimitives";
 import { ScrambleLabel } from "../blueprint/ScrambleLabel";
 import { ScrollReveal } from "../blueprint/ScrollReveal";
 import { TypewriterHeading } from "../blueprint/TypewriterHeading";
 import { cn } from "@/lib/utils";
-
-const FAQS = [
-  {
-    q: "How is GitDecode different from standard vector RAG?",
-    a: "Standard RAG chops files into fixed line blocks and ranks by embedding similarity, which breaks call chains. GitDecode parses your code with Tree-sitter into an explicit AST graph stored in PostgreSQL JSONB and runs deterministic BFS traversal.",
-  },
-  {
-    q: "Do you store my LLM API keys on your servers?",
-    a: "No. BYOK keys for Google Gemini, OpenAI, Anthropic, and Groq are stored strictly in your browser's localStorage and passed in memory only for the duration of an individual request.",
-  },
-  {
-    q: "Which programming languages are supported?",
-    a: "GitDecode parses TypeScript, JavaScript, Python, Go, Rust, C++, Java, Ruby, PHP, and Swift into unified file, class, function, method, and route nodes.",
-  },
-  {
-    q: "How long does indexing a repository take?",
-    a: "Most public and private repositories finish shallow cloning, AST parsing, edge stitching, and initial diagram generation in under 60 seconds via asynchronous background workers.",
-  },
-  {
-    q: "Can I use GitDecode for free?",
-    a: "Yes. Public repositories are free with GitHub sign-in and no credit card required. Upgrade to Developer Pro or bring your own API key when you need private repos and higher daily limits.",
-  },
-];
 
 export function FaqAccordion() {
   const [openIdx, setOpenIdx] = useState<number>(0);
@@ -52,14 +30,14 @@ export function FaqAccordion() {
             />
             <ScrollReveal delay={0.06}>
               <p className="mt-3 max-w-[340px] text-[15px] leading-[1.6] text-[rgba(6,35,20,0.62)]">
-                Everything you need to know about AST indexing, privacy, and BYOK
-                model routing.
+                Everything you need to know about codebase understanding, AST
+                indexing, privacy, and BYOK model routing.
               </p>
             </ScrollReveal>
           </div>
 
           <ScrollReveal delay={0.08} className="flex flex-col gap-3">
-            {FAQS.map((item, idx) => {
+            {HOME_FAQS.map((item, idx) => {
               const open = openIdx === idx;
               return (
                 <div

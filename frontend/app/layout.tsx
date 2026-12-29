@@ -2,6 +2,17 @@ import type { Metadata, Viewport } from "next";
 import { Rethink_Sans, Geist_Mono } from "next/font/google";
 import AnalyticsTracker from "./components/AnalyticsTracker";
 import { ToastProvider } from "./components/ToastProvider";
+import { JsonLd } from "./components/JsonLd";
+import {
+  CORE_KEYWORDS,
+  DEFAULT_DESCRIPTION,
+  DEFAULT_TITLE,
+  SITE_ALTERNATE_NAMES,
+  SITE_EMAIL,
+  SITE_GITHUB_URL,
+  SITE_NAME,
+  SITE_URL,
+} from "./lib/seo";
 import "./globals.css";
 
 const rethinkSans = Rethink_Sans({
@@ -17,31 +28,70 @@ const geistMono = Geist_Mono({
   display: "swap",
 });
 
+const googleSiteVerification =
+  process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION || undefined;
+
 export const metadata: Metadata = {
-  title: "GitDecode — Understand any codebase in minutes",
-  description:
-    "Deterministic AST knowledge graphs, interactive architecture diagrams, blast radius analysis, and cited code Q&A for engineering teams.",
+  metadataBase: new URL(SITE_URL),
+  applicationName: SITE_NAME,
+  category: "technology",
+  title: {
+    default: DEFAULT_TITLE,
+    template: `%s | ${SITE_NAME}`,
+  },
+  description: DEFAULT_DESCRIPTION,
   icons: {
-    icon: "/icon.svg",
+    icon: [{ url: "/icon.svg", type: "image/svg+xml" }],
     shortcut: "/icon.svg",
     apple: "/icon.svg",
   },
-  keywords: [
-    "codebase intelligence",
-    "AST knowledge graph",
-    "vectorless RAG",
-    "architecture diagrams",
-    "blast radius analysis",
-    "developer tools",
-  ],
-  authors: [{ name: "GitDecode" }],
-  openGraph: {
-    title: "GitDecode — Understand any codebase in minutes",
-    description:
-      "Parse GitHub repositories into deterministic AST graphs, trace call dependencies, and get answers cited to exact source lines.",
-    type: "website",
-    siteName: "GitDecode",
+  keywords: CORE_KEYWORDS,
+  authors: [{ name: SITE_NAME, url: SITE_URL }],
+  creator: SITE_NAME,
+  publisher: SITE_NAME,
+  alternates: {
+    canonical: SITE_URL,
   },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      "max-video-preview": -1,
+      "max-image-preview": "large",
+      "max-snippet": -1,
+    },
+  },
+  openGraph: {
+    title: DEFAULT_TITLE,
+    description: DEFAULT_DESCRIPTION,
+    url: SITE_URL,
+    siteName: SITE_NAME,
+    type: "website",
+    locale: "en_US",
+    images: [
+      {
+        url: "/opengraph-image",
+        width: 1200,
+        height: 630,
+        alt: DEFAULT_TITLE,
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: DEFAULT_TITLE,
+    description: DEFAULT_DESCRIPTION,
+    images: ["/twitter-image"],
+  },
+  ...(googleSiteVerification
+    ? {
+        verification: {
+          google: googleSiteVerification,
+        },
+      }
+    : {}),
 };
 
 export const viewport: Viewport = {
@@ -49,6 +99,30 @@ export const viewport: Viewport = {
   initialScale: 1,
   maximumScale: 5,
   themeColor: "#FFFFFF",
+};
+
+const organizationSchema = {
+  "@context": "https://schema.org",
+  "@type": "Organization",
+  name: SITE_NAME,
+  alternateName: SITE_ALTERNATE_NAMES,
+  url: SITE_URL,
+  logo: `${SITE_URL}/icon.svg`,
+  sameAs: [SITE_GITHUB_URL],
+  contactPoint: {
+    "@type": "ContactPoint",
+    email: SITE_EMAIL,
+    contactType: "customer support",
+  },
+};
+
+const websiteSchema = {
+  "@context": "https://schema.org",
+  "@type": "WebSite",
+  name: SITE_NAME,
+  alternateName: SITE_ALTERNATE_NAMES,
+  url: SITE_URL,
+  description: DEFAULT_DESCRIPTION,
 };
 
 export default function RootLayout({
@@ -64,6 +138,8 @@ export default function RootLayout({
       className={`${rethinkSans.variable} ${geistMono.variable}`}
     >
       <body>
+        <JsonLd data={organizationSchema} />
+        <JsonLd data={websiteSchema} />
         <a href="#main-content" className="skip-link">
           Skip to main content
         </a>

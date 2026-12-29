@@ -1,0 +1,31 @@
+# GitDecode
+
+> GitDecode (also known as Git Decode) is an AI codebase explainer and codebase understanding platform at https://gitdecode.app. It parses GitHub repositories and local folders into deterministic Tree-sitter AST dependency graphs stored in PostgreSQL JSONB, enabling vectorless 2-hop BFS code Q&A with exact line citations, interactive architecture diagrams, 3-hop blast radius analysis, and exportable architecture audit PDFs.
+
+## Core Capabilities
+
+- **Codebase Explainer & Cited Q&A**: Answers architecture and implementation questions using breadth-first traversal over explicit AST relationships (`IMPORTS`, `CALLS`, `HAS_METHOD`, `EXTENDS`) rather than lossy vector chunks.
+- **Interactive Knowledge Graph & Diagrams**: Renders interactive Neo4j NVL dependency graphs and automatic Mermaid architecture, user flow, and data flow diagrams.
+- **3-Hop Blast Radius Analysis**: Identifies downstream files, routes, and modules impacted before modifying shared code.
+- **Architecture Audit Reports**: Generates structured multi-section codebase reports ready for Markdown or A4 PDF export.
+- **Browser-Only BYOK Security**: API keys for Google Gemini, OpenAI, Anthropic, and Groq stay strictly in browser `localStorage` and are never stored in GitDecode databases.
+
+## Supported Languages (Tree-sitter)
+
+TypeScript, JavaScript, Python, Go, Rust, C++, Java, Ruby, PHP, and Swift.
+
+## Key Pages
+
+- [Home](https://gitdecode.app): Overview of GitDecode codebase understanding capabilities and interactive workspace preview.
+- [How It Works](https://gitdecode.app/how-it-works): 5-stage indexing, AST graph construction, and multi-agent query pipeline.
+- [Supported Languages](https://gitdecode.app/languages): Tree-sitter grammars, extracted symbols, and edge types across 10 languages.
+- [Pricing](https://gitdecode.app/pricing): Free Hobby plan for public repositories and Developer Pro plan for private repositories and deeper scans.
+- [Security](https://gitdecode.app/security): Supabase JWT auth, browser-only BYOK isolation, Row-Level Security, and TLS 1.3 transit security.
+- [Team](https://gitdecode.app/developers): Engineers building GitDecode.
+- [Feedback](https://gitdecode.app/feedback): Product feedback and feature requests.
+
+## Source & Contact
+
+- Website: https://gitdecode.app
+- GitHub: https://github.com/Priyanshu-Debugs/GitDecode
+- Contact: gitdecode.support@gmail.com

@@ -1,12 +1,28 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
 import Navbar from "../components/Navbar";
 import Footer from "../components/Footer";
+import { JsonLd } from "../components/JsonLd";
 import { CornerBrackets } from "../components/blueprint/BlueprintPrimitives";
 import { PageHeroBlueprint } from "../components/blueprint/PageHeroBlueprint";
 import { ScrollReveal } from "../components/blueprint/ScrollReveal";
 import { ClosingCta } from "../components/landing/ClosingCta";
 import { Button } from "@/components/ui/button";
+import { createBreadcrumbSchema, createPageMetadata } from "../lib/seo";
+
+export const metadata: Metadata = createPageMetadata({
+  title: "Team — Engineers Behind GitDecode",
+  description:
+    "Meet the engineering team building GitDecode, the AST-based codebase explainer and dependency graph platform.",
+  path: "/developers",
+  keywords: ["GitDecode team", "Git Decode founders", "engineering team"],
+});
+
+const breadcrumb = createBreadcrumbSchema([
+  { name: "Home", path: "/" },
+  { name: "Team", path: "/developers" },
+]);
 
 const TEAM = [
   {
@@ -35,6 +51,7 @@ const TEAM = [
 export default function TeamPage() {
   return (
     <div className="flex min-h-dvh flex-col bg-[var(--bg-surface)]">
+      <JsonLd data={breadcrumb} />
       <Navbar />
       <main id="main-content" className="flex-1 pt-[var(--navbar-height)]">
         <PageHeroBlueprint

@@ -98,8 +98,8 @@ export default function Footer() {
               <BrandMark size={26} inverted />
             </Link>
             <p className="mt-4 text-[14px] leading-[1.6] text-white/60">
-              Deterministic AST knowledge graphs and cited code intelligence for
-              modern engineering teams.
+              An AI codebase explainer powered by deterministic AST knowledge
+              graphs for fast codebase understanding.
             </p>
 
             {/* Dashed Status Box */}

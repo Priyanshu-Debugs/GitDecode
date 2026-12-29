@@ -1,13 +1,29 @@
+import type { Metadata } from "next";
 import Navbar from "@/app/components/Navbar";
 import Footer from "@/app/components/Footer";
 import FeedbackSection from "@/app/components/FeedbackSection";
+import { JsonLd } from "@/app/components/JsonLd";
 import { CornerBrackets } from "@/app/components/blueprint/BlueprintPrimitives";
 import { PageHeroBlueprint } from "@/app/components/blueprint/PageHeroBlueprint";
 import { ScrollReveal } from "@/app/components/blueprint/ScrollReveal";
+import { createBreadcrumbSchema, createPageMetadata } from "@/app/lib/seo";
+
+export const metadata: Metadata = createPageMetadata({
+  title: "Feedback",
+  description:
+    "Share feedback, report an issue, or request features directly with the GitDecode engineering team.",
+  path: "/feedback",
+});
+
+const breadcrumb = createBreadcrumbSchema([
+  { name: "Home", path: "/" },
+  { name: "Feedback", path: "/feedback" },
+]);
 
 export default function FeedbackPage() {
   return (
     <div className="flex min-h-dvh flex-col bg-white">
+      <JsonLd data={breadcrumb} />
       <Navbar />
       <main id="main-content" className="flex-1 bg-[#F5F7F6] pt-[var(--navbar-height)]">
         <PageHeroBlueprint
