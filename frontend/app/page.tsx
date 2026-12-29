@@ -1,6 +1,5 @@
 import Navbar from "./components/Navbar";
 import Footer from "./components/Footer";
-import { FloatingAskBar } from "./components/FloatingAskBar";
 import { HeroSection } from "./components/landing/HeroSection";
 import { HowItWorksSplit } from "./components/landing/HowItWorksSplit";
 import { LogoCrosshairGrid } from "./components/landing/LogoCrosshairGrid";
@@ -27,7 +26,6 @@ export default function Home() {
         <ClosingCta />
       </main>
       <Footer />
-      <FloatingAskBar />
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { EyebrowChip } from "../blueprint/BlueprintPrimitives";
+import { LanguageLogo } from "../blueprint/LanguageLogo";
 import { ScrambleLabel } from "../blueprint/ScrambleLabel";
 import { ScrollReveal } from "../blueprint/ScrollReveal";
 
@@ -56,9 +57,10 @@ export function LogoCrosshairGrid() {
                   aria-hidden="true"
                 />
                 <span
-                  className="font-mono text-[13.5px] font-medium text-[#062314] transition-opacity duration-[180ms] group-hover:opacity-60"
+                  className="inline-flex items-center gap-2.5 font-mono text-[13.5px] font-medium text-[#062314] transition-opacity duration-[180ms] group-hover:opacity-60"
                   translate="no"
                 >
+                  <LanguageLogo language={lang} size={20} />
                   {lang}
                 </span>
               </div>
