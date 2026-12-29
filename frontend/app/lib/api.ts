@@ -6,7 +6,7 @@
 
 import { getSupabase } from "@/app/lib/supabase";
 
-const API_BASE =
+export const API_BASE =
   process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000/api/v1";
 
 // ── Auth Header ─────────────────────────────────────────────────────
@@ -832,6 +832,63 @@ export async function trackPageView(path: string, referrer?: string): Promise<vo
 /** Fetch admin analytics summary & graph timeline */
 export async function adminGetAnalytics(): Promise<any> {
   return adminApiFetch<any>("/admin/analytics");
+}
+
+// ── LLM Provider Discovery & Validation ─────────────────────────────
+
+export interface ProviderModelItem {
+  id: string;
+  name: string;
+  context_window?: number;
+}
+
+export interface ProviderMeta {
+  display_name: string;
+  key_prefix: string;
+  has_server_key: boolean;
+  free_model?: string;
+  free_models?: string[];
+  models: ProviderModelItem[];
+}
+
+export async function listProviders(): Promise<Record<string, ProviderMeta>> {
+  const res = await fetch(`${API_BASE}/providers`, { cache: "no-store" });
+  if (!res.ok) {
+    throw new Error(`Failed to fetch providers: ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function discoverProviderModels(
+  provider: string,
+  apiKey: string
+): Promise<{ models: ProviderModelItem[]; valid?: boolean; message?: string }> {
+  const res = await fetch(`${API_BASE}/providers/models`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ provider, api_key: apiKey }),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({ detail: "Failed to load models" }));
+    throw new Error(body.detail || `Failed to load models: ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function validateProviderKey(
+  provider: string,
+  apiKey: string
+): Promise<{ valid: boolean; message: string }> {
+  const res = await fetch(`${API_BASE}/providers/validate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ provider, api_key: apiKey }),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({ detail: "Validation failed" }));
+    throw new Error(body.detail || `Validation failed: ${res.status}`);
+  }
+  return res.json();
 }
 
 

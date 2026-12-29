@@ -6,7 +6,7 @@ export default function AuthLayout({
   children: React.ReactNode;
 }) {
   return (
-    <div style={{ minHeight: "100vh", background: "var(--color-bg)", display: "flex", flexDirection: "column" }}>
+    <div className="flex min-h-dvh flex-col bg-[var(--bg-surface)]">
       {children}
     </div>
   );

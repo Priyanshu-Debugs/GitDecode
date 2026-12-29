@@ -1,197 +1,115 @@
-"use client";
-
-import { useState, useEffect, useRef } from "react";
-import Image from "next/image";
 import Link from "next/link";
+import { ArrowUpRight } from "lucide-react";
 import Navbar from "../components/Navbar";
 import Footer from "../components/Footer";
-import styles from "./page.module.css";
+import { CornerBrackets } from "../components/blueprint/BlueprintPrimitives";
+import { PageHeroBlueprint } from "../components/blueprint/PageHeroBlueprint";
+import { ScrollReveal } from "../components/blueprint/ScrollReveal";
+import { ClosingCta } from "../components/landing/ClosingCta";
+import { Button } from "@/components/ui/button";
 
-/* ── Developer Profiles Data ────────────────────────────────────── */
-const developers = [
+const TEAM = [
   {
     name: "Mihir Patel",
+    initials: "MP",
     github: "https://github.com/mihirpatel204",
-    githubId: "mihirpatel204",
+    handle: "@mihirpatel204",
+    focus: "Backend systems, ingestion workers, and API architecture.",
   },
   {
     name: "Priyanshu Patel",
+    initials: "PP",
     github: "https://github.com/Priyanshu-Debugs",
-    githubId: "Priyanshu-Debugs",
+    handle: "@Priyanshu-Debugs",
+    focus: "AST graph engine, LangGraph workflows, and product engineering.",
   },
   {
     name: "Sameer Prajapati",
+    initials: "SP",
     github: "https://github.com/Sameer-0904",
-    githubId: "Sameer-0904",
+    handle: "@Sameer-0904",
+    focus: "Full-stack interfaces, graph visualization, and platform tooling.",
   },
 ];
 
-const snarkyQuotes = [
-  "Light mode? Haven't seen daylight since 2014.",
-  "No. My retinas are calibrated to #0e0d0b.",
-  "It's in the backlog, right under 'rewrite it in Rust'.",
-  "Light mode is a YAGNI. Next ticket.",
-  "You're a developer. You'll adapt.",
-  "Works on my machine. My machine is dark.",
-  "I closed that issue as 'wontfix'.",
-  "The sun is a single point of failure.",
-  "That's a v2 problem. There is no v2.",
-  "Add it yourself. PRs welcome. (They're not.)",
-  "Dark mode is the default. The default is correct.",
-  "Bold of you to assume I take feature requests.",
-  "Ask again at 3am. That's when I ship.",
-  "Light mode is one more thing to maintain. Pass."
-];
-
-export default function DeveloperPage() {
-  // Round-robin speech bubble: each click shows on next developer
-  const [activeSpeaker, setActiveSpeaker] = useState<number | null>(null);
-  const [activeQuote, setActiveQuote] = useState("");
-  const speakerIndexRef = useRef(0);   // which developer (0, 1, 2)
-  const quoteIndexRef = useRef(0);     // which quote
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
-
-  useEffect(() => {
-    const handleQuoteEvent = () => {
-      // Clear previous auto-hide timer
-      if (timerRef.current) clearTimeout(timerRef.current);
-
-      // Pick the current developer and quote
-      const devIdx = speakerIndexRef.current % 3;
-      const quote = snarkyQuotes[quoteIndexRef.current % snarkyQuotes.length];
-
-      // Advance for next click
-      speakerIndexRef.current = devIdx + 1;
-      quoteIndexRef.current = quoteIndexRef.current + 1;
-
-      // Show bubble on this developer
-      setActiveSpeaker(devIdx);
-      setActiveQuote(quote);
-
-      // Auto-hide after 4 seconds
-      timerRef.current = setTimeout(() => {
-        setActiveSpeaker(null);
-      }, 4000);
-    };
-
-    window.addEventListener("show-snarky-quote", handleQuoteEvent);
-
-    return () => {
-      window.removeEventListener("show-snarky-quote", handleQuoteEvent);
-      if (timerRef.current) clearTimeout(timerRef.current);
-    };
-  }, []);
-
+export default function TeamPage() {
   return (
-    <>
+    <div className="flex min-h-dvh flex-col bg-[var(--bg-surface)]">
       <Navbar />
-      <main className={styles.wrap}>
-        {/* ── IDE HEADER ─────────────────────────────────────────── */}
-        <header className={styles.header}>
-          <p className={styles.label}>developer_profiles</p>
-          <h1 className={styles.title}>developers.py</h1>
-          <p className={styles.subtitle}>
-            <span className={styles.comment}># </span>
-            The AI engineering team behind GitDecode codebase intelligence.
-          </p>
-        </header>
+      <main id="main-content" className="flex-1 pt-[var(--navbar-height)]">
+        <PageHeroBlueprint
+          eyebrow="Team"
+          titleLines={["Built by engineers who", "read complex code."]}
+          subtitle="GitDecode is engineered to replace guesswork when onboarding onto unfamiliar repositories, tracing changes, and auditing production architecture."
+          figure="keyboard"
+          activeKeyLabel="TEAM"
+          figureLabel="TEAM"
+          edgeFill="#F5F7F6"
+        />
 
-        {/* ── CARDS SECTION (MEET THE ENGINEERS — NOW ON TOP & HORIZONTAL) ── */}
-        <section className={styles.section}>
-          <h2 className={styles.sectionTitle}>Meet the Engineers</h2>
-          <div className={styles.cardsGrid}>
-            {developers.map((dev, index) => (
-              <div key={dev.name} className={styles.card}>
-                {/* Logo Avatar Frame with popover speech bubble */}
-                <div className={styles.avatarWrapper}>
-                  <Image
-                    src="/developers.svg"
-                    alt={`${dev.name} Avatar`}
-                    width={180}
-                    height={180}
-                    className={styles.avatarImage}
-                  />
-                  {activeSpeaker === index && (
-                    <div className={styles.bubble} role="status" aria-live="polite">
-                      {activeQuote}
+        <section className="bg-[#F5F7F6] py-16 sm:py-20">
+          <div className="mx-auto max-w-[1240px] px-4 sm:px-8">
+            <div className="grid gap-5 md:grid-cols-3">
+              {TEAM.map((member, idx) => (
+                <ScrollReveal
+                  as="article"
+                  key={member.handle}
+                  delay={idx * 0.055}
+                  className="relative flex flex-col rounded-none border border-dashed border-[rgba(6,35,20,0.22)] bg-white p-6"
+                >
+                  <CornerBrackets color="#118D4F" size={10} stroke={1.25} topOnly />
+                  <div className="flex items-center gap-3.5">
+                    <span
+                      aria-hidden="true"
+                      className="flex size-12 shrink-0 items-center justify-center rounded-[2px] bg-[#062314] font-mono text-[13px] font-medium text-[#4DEA9C]"
+                    >
+                      {member.initials}
+                    </span>
+                    <div className="min-w-0">
+                      <h2 className="truncate text-[17px] font-medium tracking-[-0.015em] text-[#062314]">
+                        {member.name}
+                      </h2>
+                      <p className="font-mono text-[12px] text-[#118D4F]" translate="no">
+                        {member.handle}
+                      </p>
                     </div>
-                  )}
-                </div>
-
-                {/* Profile Details */}
-                <div className={styles.details}>
-                  <div className={styles.headerRow}>
-                    <h3 className={styles.devName}>{dev.name}</h3>
                   </div>
-                  <div className={styles.actionRow}>
-                    <span className={styles.githubId}>id: @{dev.githubId}</span>
+                  <p className="mt-5 flex-1 text-[14px] leading-[1.6] text-[rgba(6,35,20,0.65)]">
+                    {member.focus}
+                  </p>
+                  <div className="mt-6 border-t border-dashed border-[rgba(6,35,20,0.14)] pt-4">
                     <a
-                      href={dev.github}
+                      href={member.github}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className={styles.githubBtn}
+                      className="gf-arrow-link inline-flex items-center gap-1.5 font-mono text-[12.5px] text-[#062314] transition-colors hover:text-[#118D4F]"
                     >
-                      github
+                      GitHub profile
+                      <ArrowUpRight className="gf-arrow-diag size-3.5" aria-hidden="true" />
                     </a>
                   </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        {/* ── CODE SECTION (IDE Mockup — NOW ON BOTTOM) ──────────── */}
-        <section className={styles.section}>
-          <div className={styles.editorFrame}>
-            <div className={styles.editorBar}>
-              <span>developers.py</span>
-              <span className={styles.editorMeta}>python3 · UTF-8</span>
-            </div>
-            <pre className={styles.editorCode}>
-              <span className={styles.ln}>
-                <span className={styles.codeDim}>from</span> typing <span className={styles.codeDim}>import</span> List, Dict
-              </span>
-              <span className={styles.ln}>&nbsp;</span>
-              <span className={styles.ln}>
-                <span className={styles.codeDim}>class</span> <span className={styles.codeClass}>AIEngineer</span>:
-              </span>
-              <span className={styles.ln}>
-                {"    "}<span className={styles.codeDim}>def</span> <span className={styles.codeFunc}>__init__</span>(self, name: str, github_id: str, github: str):
-              </span>
-              <span className={styles.ln}>
-                {"        "}self.name = name
-              </span>
-              <span className={styles.ln}>
-                {"        "}self.github_id = github_id
-              </span>
-              <span className={styles.ln}>
-                {"        "}self.github = github
-              </span>
-              <span className={styles.ln}>&nbsp;</span>
-              <span className={styles.ln}>
-                engineers: List[AIEngineer] = [
-              </span>
-              {developers.map((dev, idx) => (
-                <span key={dev.name} className={styles.ln}>
-                  {"    "}<span className={styles.codeClass}>AIEngineer</span>(
-                  <br />
-                  {"        "}name=<span className={styles.codeVal}>"{dev.name}"</span>,
-                  <br />
-                  {"        "}github_id=<span className={styles.codeVal}>"{dev.githubId}"</span>,
-                  <br />
-                  {"        "}github=<span className={styles.codeVal}>"{dev.github}"</span>
-                  <br />
-                  {"    "}){idx < developers.length - 1 ? "," : ""}
-                </span>
+                </ScrollReveal>
               ))}
-              <span className={styles.ln}>
-                ]
-              </span>
-            </pre>
+            </div>
+
+            <div className="mt-14 flex flex-wrap items-center justify-between gap-4 border border-dashed border-[rgba(6,35,20,0.24)] bg-white px-6 py-5">
+              <div>
+                <h3 className="text-[16px] font-medium text-[#062314]">
+                  Want to share ideas or report a bug?
+                </h3>
+                <p className="mt-0.5 text-[14px] text-[rgba(6,35,20,0.62)]">
+                  Every submission goes directly to our engineering team.
+                </p>
+              </div>
+              <Button variant="outline" render={<Link href="/feedback" />}>
+                Send feedback
+              </Button>
+            </div>
           </div>
         </section>
+        <ClosingCta />
       </main>
       <Footer />
-    </>
+    </div>
   );
 }

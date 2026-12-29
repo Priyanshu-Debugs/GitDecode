@@ -1,82 +1,34 @@
-"use client";
-
-import { useState, useEffect, useRef } from "react";
-import Image from "next/image";
 import Navbar from "@/app/components/Navbar";
 import Footer from "@/app/components/Footer";
 import FeedbackSection from "@/app/components/FeedbackSection";
-import styles from "./page.module.css";
+import { CornerBrackets } from "@/app/components/blueprint/BlueprintPrimitives";
+import { PageHeroBlueprint } from "@/app/components/blueprint/PageHeroBlueprint";
+import { ScrollReveal } from "@/app/components/blueprint/ScrollReveal";
 
 export default function FeedbackPage() {
-  // State for the developer speech bubble when clicking light mode
-  const [showBubble, setShowBubble] = useState(false);
-  const [bubbleText, setBubbleText] = useState("");
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
-
-  useEffect(() => {
-    const handleQuoteEvent = (e: Event) => {
-      const customEvent = e as CustomEvent<{ text: string }>;
-      if (customEvent.detail && customEvent.detail.text) {
-        setBubbleText(customEvent.detail.text);
-        setShowBubble(true);
-
-        if (timerRef.current) {
-          clearTimeout(timerRef.current);
-        }
-
-        timerRef.current = setTimeout(() => {
-          setShowBubble(false);
-        }, 4200);
-      }
-    };
-
-    window.addEventListener("show-snarky-quote", handleQuoteEvent);
-
-    return () => {
-      window.removeEventListener("show-snarky-quote", handleQuoteEvent);
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-      }
-    };
-  }, []);
-
   return (
-    <>
+    <div className="flex min-h-dvh flex-col bg-white">
       <Navbar />
-      <main className={styles.main}>
-        {/* Page Hero Header with Developer Logo */}
-        <header className={styles.hero}>
-          <div className={styles.wrap}>
-            <div className={styles.logoWrapper}>
-              <Image
-                src="/developer-logo-refined.svg"
-                alt="GitDecode Developer Logo"
-                width={120}
-                height={120}
-                priority
-                className={styles.heroLogo}
-              />
-              {showBubble && (
-                <div className={styles.bubble} role="status" aria-live="polite">
-                  {bubbleText}
-                </div>
-              )}
-            </div>
-
-            <h1 className={styles.title}>
-              Developer Feedback &amp; Suggestions
-            </h1>
-            <p className={styles.sub}>
-              <span className={styles.comment}>// </span>
-              GitDecode is continuously evolving. Share your suggestions, report issues, or propose new tools to help us make codebase intelligence better for everyone.
-            </p>
-          </div>
-        </header>
-
-        {/* Feedback Section Form */}
-        <FeedbackSection />
+      <main id="main-content" className="flex-1 bg-[#F5F7F6] pt-[var(--navbar-height)]">
+        <PageHeroBlueprint
+          eyebrow="Feedback"
+          eyebrowTone="green"
+          titleLines={["Share feedback"]}
+          subtitle="Tell us what is working well, report an issue, or request a new capability. Every note is read directly by our engineering team."
+          figure="keyboard"
+          activeKeyLabel="FEEDBACK"
+          figureLabel="FEEDBACK"
+          edgeFill="#F5F7F6"
+          compact
+        />
+        <div className="mx-auto max-w-[1240px] px-4 py-14 sm:px-8 sm:py-18">
+          <ScrollReveal delay={0.08} className="relative mx-auto max-w-[780px] border border-dashed border-[rgba(6,35,20,0.22)] bg-white p-4 sm:p-6">
+            <CornerBrackets color="#118D4F" size={12} stroke={1.4} />
+            <FeedbackSection />
+          </ScrollReveal>
+        </div>
       </main>
       <Footer />
-    </>
+    </div>
   );
 }

@@ -316,10 +316,10 @@ export const CommitFileInfo = ({
 );
 
 const fileStatusStyles = {
-  added: "text-green-600 dark:text-green-400",
-  deleted: "text-red-600 dark:text-red-400",
-  modified: "text-yellow-600 dark:text-yellow-400",
-  renamed: "text-blue-600 dark:text-blue-400",
+  added: "text-green-600",
+  deleted: "text-red-600",
+  modified: "text-yellow-600",
+  renamed: "text-blue-600",
 };
 
 const fileStatusLabels = {
@@ -409,7 +409,7 @@ export const CommitFileAdditions = ({
 
   return (
     <span
-      className={cn("text-green-600 dark:text-green-400", className)}
+      className={cn("text-green-600", className)}
       {...props}
     >
       {children ?? (
@@ -438,7 +438,7 @@ export const CommitFileDeletions = ({
 
   return (
     <span
-      className={cn("text-red-600 dark:text-red-400", className)}
+      className={cn("text-red-600", className)}
       {...props}
     >
       {children ?? (

@@ -1,286 +1,13 @@
 "use client";
 
 import React, { useState } from "react";
-import ReactMarkdown, { Components } from "react-markdown";
+import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { Copy, Check } from "lucide-react";
 import { MermaidDiagram } from "@/components/ui/MermaidDiagram";
-import {
-  preprocessMermaidContent,
-  isMermaidContent,
-} from "@/app/lib/mermaid-utils";
-
-/**
- * Premium markdown renderer for chat messages.
- * Handles Mermaid diagrams, syntax-highlighted code blocks,
- * tables, lists, and inline formatting with refined styling.
- */
+import { preprocessMermaidContent, isMermaidContent } from "@/app/lib/mermaid-utils";
 
 const ChatMarkdownContext = React.createContext({ isUnclosedCodeBlock: false });
-
-const SHARED_COMPONENTS: Components = {
-    code({ className, children, ...props }: any) {
-      const { isUnclosedCodeBlock } = React.useContext(ChatMarkdownContext);
-      const codeString = String(children).replace(/\n$/, "");
-            const langMatch = /language-(\w+)/.exec(className || "");
-            const lang = langMatch ? langMatch[1] : undefined;
-            
-            // Mermaid detection: fenced ```mermaid or content-based heuristic
-            if (lang === "mermaid" || (!lang && isMermaidContent(codeString))) {
-              return (
-                <div style={{ margin: "12px 0", width: "100%" }}>
-                  <MermaidDiagram chart={codeString} isGenerating={isUnclosedCodeBlock} />
-                </div>
-              );
-            }
-
-            // Block code (has a language class or is inside a <pre>)
-            if (lang || (className && className.includes("language-"))) {
-              return (
-                <CodeBlock language={lang || ""} code={codeString} />
-              );
-            }
-
-            // Inline code
-            return (
-              <code
-                style={{
-                  background: "rgba(255, 255, 255, 0.06)",
-                  border: "0.5px solid rgba(255, 255, 255, 0.08)",
-                  borderRadius: 5,
-                  padding: "1.5px 6px",
-                  fontSize: "0.8em",
-                  fontFamily: "var(--font-mono)",
-                  color: "#e0e0e0",
-                }}
-                {...props}
-              >
-                {children}
-              </code>
-            );
-          },
-
-          pre({ children }: any) {
-            // The <pre> wrapper — we handle styling in CodeBlock,
-            // so just pass through children
-            return <>{children}</>;
-          },
-
-          h1: ({ children }) => (
-            <h1
-              style={{
-                fontSize: "1.25rem",
-                fontWeight: 600,
-                color: "#ffffff",
-                marginTop: 16,
-                marginBottom: 8,
-                letterSpacing: "-0.01em",
-              }}
-            >
-              {children}
-            </h1>
-          ),
-
-          h2: ({ children }) => (
-            <h2
-              style={{
-                fontSize: "1.1rem",
-                fontWeight: 600,
-                color: "#ffffff",
-                marginTop: 14,
-                marginBottom: 6,
-                letterSpacing: "-0.01em",
-              }}
-            >
-              {children}
-            </h2>
-          ),
-
-          h3: ({ children }) => (
-            <h3
-              style={{
-                fontSize: "0.95rem",
-                fontWeight: 600,
-                color: "#f0f0f0",
-                marginTop: 12,
-                marginBottom: 4,
-              }}
-            >
-              {children}
-            </h3>
-          ),
-
-          p: ({ children }) => (
-            <p
-              style={{
-                margin: "6px 0",
-                lineHeight: 1.65,
-                color: "var(--color-text)",
-              }}
-            >
-              {children}
-            </p>
-          ),
-
-          ul: ({ children }) => (
-            <ul
-              style={{
-                margin: "6px 0",
-                paddingLeft: 20,
-                listStyleType: "disc",
-              }}
-            >
-              {children}
-            </ul>
-          ),
-
-          ol: ({ children }) => (
-            <ol
-              style={{
-                margin: "6px 0",
-                paddingLeft: 20,
-                listStyleType: "decimal",
-              }}
-            >
-              {children}
-            </ol>
-          ),
-
-          li: ({ children }) => (
-            <li
-              style={{
-                marginBottom: 3,
-                lineHeight: 1.6,
-                color: "var(--color-text)",
-              }}
-            >
-              {children}
-            </li>
-          ),
-
-          a: ({ children, href }) => (
-            <a
-              href={href}
-              target="_blank"
-              rel="noopener noreferrer"
-              style={{
-                color: "#c8ccd4",
-                textDecoration: "none",
-                borderBottom: "1px solid rgba(200, 204, 212, 0.3)",
-                transition: "border-color 200ms",
-              }}
-              onMouseEnter={(e) =>
-                (e.currentTarget.style.borderBottomColor = "#c8ccd4")
-              }
-              onMouseLeave={(e) =>
-                (e.currentTarget.style.borderBottomColor =
-                  "rgba(200, 204, 212, 0.3)")
-              }
-            >
-              {children}
-            </a>
-          ),
-
-          blockquote: ({ children }) => (
-            <blockquote
-              style={{
-                borderLeft: "3px solid rgba(200, 204, 212, 0.4)",
-                paddingLeft: 14,
-                margin: "10px 0",
-                color: "var(--color-text-secondary)",
-                fontStyle: "italic",
-              }}
-            >
-              {children}
-            </blockquote>
-          ),
-
-          table: ({ children }) => (
-            <div style={{ overflowX: "auto", margin: "10px 0" }}>
-              <table
-                style={{
-                  width: "100%",
-                  borderCollapse: "collapse",
-                  fontSize: "0.8125rem",
-                  fontFamily: "var(--font-mono)",
-                }}
-              >
-                {children}
-              </table>
-            </div>
-          ),
-
-          th: ({ children }) => (
-            <th
-              style={{
-                padding: "8px 12px",
-                textAlign: "left",
-                borderBottom: "1px solid rgba(255,255,255,0.1)",
-                color: "#ffffff",
-                fontWeight: 600,
-                fontSize: "0.75rem",
-                textTransform: "uppercase",
-                letterSpacing: "0.04em",
-              }}
-            >
-              {children}
-            </th>
-          ),
-
-          td: ({ children }) => (
-            <td
-              style={{
-                padding: "6px 12px",
-                borderBottom: "0.5px solid rgba(255,255,255,0.04)",
-                color: "var(--color-text-secondary)",
-              }}
-            >
-              {children}
-            </td>
-          ),
-
-          strong: ({ children }) => (
-            <strong style={{ color: "#ffffff", fontWeight: 600 }}>
-              {children}
-            </strong>
-          ),
-
-          em: ({ children }) => (
-            <em style={{ color: "var(--color-text-secondary)" }}>{children}</em>
-          ),
-
-          hr: () => (
-            <hr
-              style={{
-                border: "none",
-                borderTop: "0.5px solid rgba(255,255,255,0.06)",
-                margin: "14px 0",
-              }}
-            />
-          ),
-};
-
-export function ChatMarkdown({ content }: { content: string }) {
-  const processed = preprocessMermaidContent(content);
-  const memoizedPlugins = React.useMemo(() => [remarkGfm], []);
-  
-  const tickMatches = content.match(/```/g) || [];
-  const isUnclosedCodeBlock = tickMatches.length % 2 !== 0;
-
-  return (
-    <ChatMarkdownContext.Provider value={{ isUnclosedCodeBlock }}>
-      <div className="chat-markdown-prose">
-        <ReactMarkdown
-          remarkPlugins={memoizedPlugins}
-          components={SHARED_COMPONENTS}
-        >
-          {processed}
-        </ReactMarkdown>
-      </div>
-    </ChatMarkdownContext.Provider>
-  );
-}
-
-/* ── CodeBlock sub-component ──────────────────────────────────────── */
 
 function CodeBlock({ language, code }: { language: string; code: string }) {
   const [copied, setCopied] = useState(false);
@@ -289,81 +16,185 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
     try {
       await navigator.clipboard.writeText(code);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      window.setTimeout(() => setCopied(false), 1800);
     } catch {
-      /* noop */
+      // ignore
     }
   };
 
   return (
-    <div
-      style={{
-        position: "relative",
-        margin: "10px 0",
-        borderRadius: "var(--radius-md)",
-        border: "0.5px solid rgba(255, 255, 255, 0.06)",
-        background: "rgba(0, 0, 0, 0.35)",
-        overflow: "hidden",
-      }}
-    >
-      {/* Header bar */}
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          padding: "6px 12px",
-          borderBottom: "0.5px solid rgba(255, 255, 255, 0.04)",
-          background: "rgba(255, 255, 255, 0.02)",
-        }}
-      >
-        <span
-          style={{
-            fontSize: "0.625rem",
-            fontFamily: "var(--font-mono)",
-            color: "var(--color-text-tertiary)",
-            textTransform: "uppercase",
-            letterSpacing: "0.06em",
-          }}
-        >
+    <div className="my-3 overflow-hidden rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[#F8F9FA]">
+      <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-1.5">
+        <span className="font-mono text-[11px] font-medium text-[var(--text-tertiary)]">
           {language || "code"}
         </span>
         <button
+          type="button"
           onClick={handleCopy}
-          style={{
-            fontSize: "0.625rem",
-            fontFamily: "var(--font-mono)",
-            color: copied
-              ? "var(--color-success)"
-              : "var(--color-text-tertiary)",
-            background: "none",
-            border: "none",
-            cursor: "pointer",
-            padding: "2px 6px",
-            borderRadius: 4,
-            transition: "color 200ms",
-          }}
+          aria-label="Copy code snippet"
+          className="inline-flex w-[74px] items-center justify-center gap-1 rounded-[var(--radius-xs)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors duration-[var(--dur-micro)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
         >
-          {copied ? "Copied!" : "Copy"}
+          {copied ? (
+            <>
+              <Check className="size-3 text-[var(--status-success)]" aria-hidden="true" />
+              Copied
+            </>
+          ) : (
+            <>
+              <Copy className="size-3" aria-hidden="true" />
+              Copy
+            </>
+          )}
         </button>
       </div>
-
-      {/* Code content */}
-      <pre
-        style={{
-          padding: "12px 16px",
-          margin: 0,
-          overflowX: "auto",
-          fontSize: "0.8125rem",
-          lineHeight: 1.55,
-          fontFamily: "var(--font-mono)",
-          color: "#d4d4d4",
-          whiteSpace: "pre",
-          tabSize: 2,
-        }}
-      >
+      <pre className="overflow-x-auto p-3.5 font-mono text-[12.5px] leading-[1.6] text-[var(--text-primary)]">
         <code>{code}</code>
       </pre>
     </div>
+  );
+}
+
+function MarkdownCode({
+  className,
+  children,
+  ...props
+}: React.ComponentPropsWithoutRef<"code">) {
+  const { isUnclosedCodeBlock } = React.useContext(ChatMarkdownContext);
+  const codeString = String(children).replace(/\n$/, "");
+  const langMatch = /language-(\w+)/.exec(className || "");
+  const lang = langMatch ? langMatch[1] : undefined;
+
+  if (lang === "mermaid" || (!lang && isMermaidContent(codeString))) {
+    return (
+      <div className="my-3 w-full">
+        <MermaidDiagram chart={codeString} isGenerating={isUnclosedCodeBlock} />
+      </div>
+    );
+  }
+
+  if (lang || (className && className.includes("language-"))) {
+    return <CodeBlock language={lang || ""} code={codeString} />;
+  }
+
+  return (
+    <code
+      className="rounded-[5px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[0.84em] text-[var(--text-primary)]"
+      {...props}
+    >
+      {children}
+    </code>
+  );
+}
+
+const SHARED_COMPONENTS: Components = {
+  code: MarkdownCode,
+  h1({ children }) {
+    return (
+      <h1 className="mt-5 mb-2 text-[20px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
+        {children}
+      </h1>
+    );
+  },
+  h2({ children }) {
+    return (
+      <h2 className="mt-4 mb-2 border-b border-[var(--border-subtle)] pb-1 text-[17px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
+        {children}
+      </h2>
+    );
+  },
+  h3({ children }) {
+    return (
+      <h3 className="mt-3.5 mb-1.5 text-[15px] font-semibold text-[var(--text-primary)]">
+        {children}
+      </h3>
+    );
+  },
+  p({ children }) {
+    return (
+      <p className="my-2 text-[14px] leading-[1.68] text-[var(--text-primary)]">
+        {children}
+      </p>
+    );
+  },
+  ul({ children }) {
+    return (
+      <ul className="my-2 ml-5 list-disc space-y-1 text-[14px] leading-[1.65] text-[var(--text-primary)]">
+        {children}
+      </ul>
+    );
+  },
+  ol({ children }) {
+    return (
+      <ol className="my-2 ml-5 list-decimal space-y-1 text-[14px] leading-[1.65] text-[var(--text-primary)]">
+        {children}
+      </ol>
+    );
+  },
+  blockquote({ children }) {
+    return (
+      <blockquote className="my-3 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-2.5 text-[13.5px] text-[var(--text-secondary)]">
+        {children}
+      </blockquote>
+    );
+  },
+  a({ href, children }) {
+    return (
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="font-medium text-[var(--accent)] underline decoration-[var(--accent-border)] underline-offset-3 transition-colors hover:text-[var(--accent-hover)]"
+      >
+        {children}
+      </a>
+    );
+  },
+  strong({ children }) {
+    return <strong className="font-semibold text-[var(--text-primary)]">{children}</strong>;
+  },
+  table({ children }) {
+    return (
+      <div className="my-3 overflow-x-auto rounded-[var(--radius-md)] border border-[var(--border-subtle)]">
+        <table className="w-full border-collapse text-left text-[13px]">
+          {children}
+        </table>
+      </div>
+    );
+  },
+  thead({ children }) {
+    return (
+      <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[12px] font-medium text-[var(--text-secondary)]">
+        {children}
+      </thead>
+    );
+  },
+  th({ children }) {
+    return <th className="px-3.5 py-2 font-medium">{children}</th>;
+  },
+  td({ children }) {
+    return (
+      <td className="border-t border-[var(--border-subtle)] px-3.5 py-2 text-[var(--text-primary)]">
+        {children}
+      </td>
+    );
+  },
+  hr() {
+    return <hr className="my-4 border-[var(--border-subtle)]" />;
+  },
+};
+
+export function ChatMarkdown({ content }: { content: string }) {
+  const safeContent = preprocessMermaidContent(content || "");
+  const fenceCount = (safeContent.match(/```/g) || []).length;
+  const isUnclosedCodeBlock = fenceCount % 2 === 1;
+
+  return (
+    <ChatMarkdownContext.Provider value={{ isUnclosedCodeBlock }}>
+      <div className="min-w-0 max-w-full break-words">
+        <ReactMarkdown remarkPlugins={[remarkGfm]} components={SHARED_COMPONENTS}>
+          {safeContent}
+        </ReactMarkdown>
+      </div>
+    </ChatMarkdownContext.Provider>
   );
 }

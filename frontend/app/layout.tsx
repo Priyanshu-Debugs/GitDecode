@@ -1,78 +1,55 @@
-import type { Metadata } from "next";
-import { Geist, Geist_Mono, Outfit, JetBrains_Mono } from "next/font/google";
-import localFont from "next/font/local";
+import type { Metadata, Viewport } from "next";
+import { Rethink_Sans, Geist_Mono } from "next/font/google";
+import AnalyticsTracker from "./components/AnalyticsTracker";
+import { ToastProvider } from "./components/ToastProvider";
 import "./globals.css";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+const rethinkSans = Rethink_Sans({
+  variable: "--font-rethink-sans",
   subsets: ["latin"],
+  weight: ["400", "500", "600", "700", "800"],
+  display: "swap",
 });
 
 const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
-});
-
-const outfit = Outfit({
-  variable: "--font-outfit",
-  subsets: ["latin"],
-});
-
-const jetbrainsMono = JetBrains_Mono({
-  variable: "--font-jetbrains",
-  subsets: ["latin"],
-});
-
-const gtWalsheim = localFont({
-  src: [
-    {
-      path: "../public/fonts/GTWalsheimProRegular.woff2",
-      weight: "400",
-      style: "normal",
-    },
-    {
-      path: "../public/fonts/GTWalsheimProBold.woff2",
-      weight: "700",
-      style: "normal",
-    },
-  ],
-  variable: "--font-gt-walsheim",
+  display: "swap",
 });
 
 export const metadata: Metadata = {
-  title: "GitDecode | Understand Any Codebase",
+  title: "GitDecode — Understand any codebase in minutes",
   description:
-    "AI-powered codebase intelligence. GitDecode parses your repository, builds a knowledge graph, and lets you explore it through interactive architecture diagrams and natural conversation.",
+    "Deterministic AST knowledge graphs, interactive architecture diagrams, blast radius analysis, and cited code Q&A for engineering teams.",
   icons: {
     icon: "/icon.svg",
     shortcut: "/icon.svg",
     apple: "/icon.svg",
   },
   keywords: [
-    "codebase visualization",
-    "code understanding",
-    "AI code assistant",
+    "codebase intelligence",
+    "AST knowledge graph",
+    "vectorless RAG",
     "architecture diagrams",
-    "knowledge graph",
+    "blast radius analysis",
     "developer tools",
   ],
   authors: [{ name: "GitDecode" }],
   openGraph: {
-    title: "GitDecode — Understand Any Codebase",
+    title: "GitDecode — Understand any codebase in minutes",
     description:
-      "Parse your GitHub repository ASTs, trace call dependencies, and generate interactive architecture maps in seconds.",
+      "Parse GitHub repositories into deterministic AST graphs, trace call dependencies, and get answers cited to exact source lines.",
     type: "website",
     siteName: "GitDecode",
   },
 };
 
-export const viewport = {
+export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   maximumScale: 5,
+  themeColor: "#FFFFFF",
 };
-
-import AnalyticsTracker from "./components/AnalyticsTracker";
 
 export default function RootLayout({
   children,
@@ -83,14 +60,16 @@ export default function RootLayout({
     <html
       lang="en"
       data-scroll-behavior="smooth"
-      className={`${geistSans.variable} ${geistMono.variable} ${outfit.variable} ${gtWalsheim.variable} ${jetbrainsMono.variable} dark`}
+      suppressHydrationWarning
+      className={`${rethinkSans.variable} ${geistMono.variable}`}
     >
       <body>
+        <a href="#main-content" className="skip-link">
+          Skip to main content
+        </a>
         <AnalyticsTracker />
-        <div className="noise-overlay" />
-        {children}
+        <ToastProvider>{children}</ToastProvider>
       </body>
     </html>
   );
 }
-

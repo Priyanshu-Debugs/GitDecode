@@ -1,82 +1,139 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { useRouter } from "next/navigation";
+import { Eye, EyeOff, KeyRound, ShieldCheck, Check, AlertCircle, Loader2, Trash2 } from "lucide-react";
 import { useLocalKeys } from "@/app/lib/useLocalKeys";
-import styles from "./settings.module.css";
+import {
+  listProviders,
+  validateProviderKey,
+  type ProviderMeta,
+} from "@/app/lib/api";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { cn } from "@/lib/utils";
 
-interface ProviderMeta {
-  display_name: string;
-  key_prefix: string;
-  has_server_key: boolean;
-  models: { id: string; name: string; context_window: number }[];
-}
+const FALLBACK_PROVIDERS: Record<string, ProviderMeta> = {
+  google: {
+    display_name: "Google Gemini",
+    key_prefix: "AIza",
+    has_server_key: true,
+    models: [],
+  },
+  openai: {
+    display_name: "OpenAI",
+    key_prefix: "sk-",
+    has_server_key: false,
+    models: [],
+  },
+  anthropic: {
+    display_name: "Anthropic",
+    key_prefix: "sk-ant-",
+    has_server_key: false,
+    models: [],
+  },
+  groq: {
+    display_name: "Groq",
+    key_prefix: "gsk_",
+    has_server_key: false,
+    models: [],
+  },
+};
 
 export default function SettingsPage() {
   const { getKey, setKey, removeKey } = useLocalKeys();
-  const router = useRouter();
-  const [activeTab, setActiveTab] = useState<"providers" | "about">("providers");
-  const [providers, setProviders] = useState<Record<string, ProviderMeta>>({});
+  const [activeTab, setActiveTab] = useState<"providers" | "privacy">("providers");
+  const [providers, setProviders] = useState<Record<string, ProviderMeta>>(FALLBACK_PROVIDERS);
   const [inputKeys, setInputKeys] = useState<Record<string, string>>({});
-  const [testStatus, setTestStatus] = useState<Record<string, { loading: boolean; valid?: boolean; msg?: string }>>({});
+  const [dirtyProviders, setDirtyProviders] = useState<Set<string>>(new Set());
+  const [revealed, setRevealed] = useState<Record<string, boolean>>({});
+  const [testStatus, setTestStatus] = useState<
+    Record<string, { loading: boolean; valid?: boolean; msg?: string }>
+  >({});
+  const [pendingRemove, setPendingRemove] = useState<string | null>(null);
 
   useEffect(() => {
-    async function fetchProviders() {
+    let active = true;
+    async function load() {
+      let data = FALLBACK_PROVIDERS;
       try {
-        const res = await fetch("http://localhost:8000/api/v1/providers");
-        if (res.ok) {
-          const data = await res.json();
-          setProviders(data);
-          
-          // Pre-fill input fields from localStorage
-          const initialInputs: Record<string, string> = {};
-          Object.keys(data).forEach((p) => {
-            const existing = getKey(p);
-            if (existing) initialInputs[p] = existing;
-          });
-          setInputKeys(initialInputs);
-        }
+        data = await listProviders();
       } catch {
-        // Fallback static providers if server is offline
-        const fallback = {
-          google: { display_name: "Google Gemini", key_prefix: "AIza", has_server_key: true, models: [] },
-          openai: { display_name: "OpenAI", key_prefix: "sk-", has_server_key: false, models: [] },
-          anthropic: { display_name: "Anthropic", key_prefix: "sk-ant-", has_server_key: false, models: [] },
-          groq: { display_name: "Groq", key_prefix: "gsk_", has_server_key: false, models: [] },
-        };
-        setProviders(fallback);
+        // fallback when offline
       }
+      if (!active) return;
+      setProviders(data);
+      const initial: Record<string, string> = {};
+      Object.keys(data).forEach((p) => {
+        const existing = getKey(p);
+        if (existing) initial[p] = existing;
+      });
+      setInputKeys(initial);
     }
-    fetchProviders();
+    load();
+    return () => {
+      active = false;
+    };
   }, [getKey]);
 
+  // Warn before navigating away with unsaved key edits
+  useEffect(() => {
+    if (dirtyProviders.size === 0) return;
+    const handler = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [dirtyProviders]);
+
   const handleSave = (provider: string) => {
-    const val = inputKeys[provider];
-    if (val && val.trim()) {
-      setKey(provider, val.trim());
-      setTestStatus((prev) => ({ ...prev, [provider]: { loading: false, valid: true, msg: "Key saved to browser" } }));
-    }
+    const val = (inputKeys[provider] || "").trim();
+    if (!val) return;
+    setKey(provider, val);
+    setDirtyProviders((prev) => {
+      const next = new Set(prev);
+      next.delete(provider);
+      return next;
+    });
+    setTestStatus((prev) => ({
+      ...prev,
+      [provider]: { loading: false, valid: true, msg: "Saved to this browser." },
+    }));
   };
 
-  const handleRemove = (provider: string) => {
-    removeKey(provider);
-    setInputKeys((prev) => ({ ...prev, [provider]: "" }));
-    setTestStatus((prev) => ({ ...prev, [provider]: { loading: false, msg: "" } }));
+  const handleConfirmRemove = () => {
+    if (!pendingRemove) return;
+    const p = pendingRemove;
+    removeKey(p);
+    setInputKeys((prev) => ({ ...prev, [p]: "" }));
+    setDirtyProviders((prev) => {
+      const next = new Set(prev);
+      next.delete(p);
+      return next;
+    });
+    setTestStatus((prev) => ({ ...prev, [p]: { loading: false } }));
+    setPendingRemove(null);
   };
 
-  const handleTestKey = async (provider: string) => {
-    const key = inputKeys[provider] || getKey(provider);
+  const handleTest = async (provider: string) => {
+    const key = (inputKeys[provider] || getKey(provider) || "").trim();
     if (!key) return;
-
-    setTestStatus((prev) => ({ ...prev, [provider]: { loading: true, msg: "Validating API key..." } }));
-
+    setTestStatus((prev) => ({
+      ...prev,
+      [provider]: { loading: true, msg: "Validating key…" },
+    }));
     try {
-      const res = await fetch("http://localhost:8000/api/v1/providers/validate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ provider, api_key: key }),
-      });
-      const data = await res.json();
+      const data = await validateProviderKey(provider, key);
       setTestStatus((prev) => ({
         ...prev,
         [provider]: { loading: false, valid: data.valid, msg: data.message },
@@ -84,138 +141,249 @@ export default function SettingsPage() {
     } catch {
       setTestStatus((prev) => ({
         ...prev,
-        [provider]: { loading: false, valid: false, msg: "Could not reach server to test key" },
+        [provider]: {
+          loading: false,
+          valid: false,
+          msg: "Could not reach backend to validate this key.",
+        },
       }));
     }
   };
 
   return (
-    <div className={styles.container}>
-      {/* Settings Navigation Sidebar */}
-      <aside className={styles.sidebar}>
-        <button
-          className={styles.backBtn}
-          onClick={() => router.back()}
-          title="Go back"
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <polyline points="15 18 9 12 15 6" />
-          </svg>
-          <span>Back</span>
-        </button>
-        <div className={styles.sidebarTitle}>Settings</div>
-        <button
-          className={`${styles.tabBtn} ${activeTab === "providers" ? styles.tabBtnActive : ""}`}
-          onClick={() => setActiveTab("providers")}
-        >
-          <span>Providers & Keys</span>
-        </button>
-        <button
-          className={`${styles.tabBtn} ${activeTab === "about" ? styles.tabBtnActive : ""}`}
-          onClick={() => setActiveTab("about")}
-        >
-          <span>About & Privacy</span>
-        </button>
-      </aside>
+    <div className="min-h-full bg-[var(--bg-canvas)] px-4 py-8 sm:px-8">
+      <div className="mx-auto grid max-w-[980px] items-start gap-8 md:grid-cols-[200px_1fr]">
+        {/* Section Nav */}
+        <aside>
+          <h1 className="px-2.5 text-[20px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
+            Settings
+          </h1>
+          <nav aria-label="Settings sections" className="mt-4 flex flex-col gap-1">
+            {(
+              [
+                { id: "providers", label: "API keys & providers", icon: KeyRound },
+                { id: "privacy", label: "Privacy & storage", icon: ShieldCheck },
+              ] as const
+            ).map(({ id, label, icon: Icon }) => {
+              const active = activeTab === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setActiveTab(id)}
+                  className={cn(
+                    "flex items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-2 text-left text-[13.5px] font-medium transition-colors",
+                    active
+                      ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[var(--shadow-xs)]"
+                      : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]/70 hover:text-[var(--text-primary)]"
+                  )}
+                >
+                  <Icon className="size-4 shrink-0" aria-hidden="true" />
+                  {label}
+                </button>
+              );
+            })}
+          </nav>
+        </aside>
 
-      {/* Main Settings Content */}
-      <main className={styles.mainContent}>
-        {activeTab === "providers" && (
-          <>
-            <header className={styles.header}>
-              <h1 className={styles.title}>API Key Settings</h1>
-              <p className={styles.subtitle}>
-                Bring Your Own Key (BYOK). Configure API keys for AI models to use them in GitDecode.
-              </p>
-            </header>
-
-            <div className={styles.privacyCallout}>
-              <span></span>
+        {/* Main Content */}
+        <div className="flex flex-col gap-6">
+          {activeTab === "providers" ? (
+            <>
               <div>
-                <strong>Privacy Guaranteed:</strong> Keys are stored only in your browser&apos;s <code>localStorage</code>.
-                They are sent over HTTPS encrypted only during active requests and are never stored on our servers.
+                <h2 className="text-[18px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
+                  API keys &amp; model providers
+                </h2>
+                <p className="mt-1 text-[14px] text-[var(--text-secondary)]">
+                  Bring your own key to unlock additional models across chats and reports.
+                </p>
               </div>
-            </div>
 
-            <div className={styles.providerGrid}>
-              {Object.entries(providers).map(([key, info]) => {
-                const isSaved = !!getKey(key);
-                const status = testStatus[key];
+              <div className="flex items-start gap-3 rounded-[var(--radius-md)] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-4 py-3.5 text-[13.5px] text-[var(--text-primary)]">
+                <ShieldCheck className="mt-0.5 size-4.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                <p className="leading-relaxed">
+                  <strong>Browser-only storage:</strong> Keys are saved solely in{" "}
+                  <code className="font-mono text-[12px]">localStorage</code>, sent over
+                  TLS only during active requests, and never stored in GitDecode databases.
+                </p>
+              </div>
 
-                return (
-                  <div key={key} className={styles.providerCard}>
-                    <div className={styles.providerHeader}>
-                      <div className={styles.providerInfo}>
-                        <span className={styles.providerName}>{info.display_name}</span>
-                        {info.has_server_key && <span className={styles.freeTag}>Free Tier Available</span>}
+              <div className="divide-y divide-[var(--border-subtle)] overflow-hidden rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-[var(--shadow-xs)]">
+                {Object.entries(providers).map(([providerKey, info]) => {
+                  const isSaved = Boolean(getKey(providerKey));
+                  const status = testStatus[providerKey];
+                  const isRevealed = Boolean(revealed[providerKey]);
+                  const inputId = `api-key-${providerKey}`;
+                  const statusId = `api-status-${providerKey}`;
+
+                  return (
+                    <div key={providerKey} className="p-5 sm:p-6">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label
+                          htmlFor={inputId}
+                          className="text-[15px] font-semibold text-[var(--text-primary)]"
+                        >
+                          {info.display_name}
+                        </label>
+                        <div className="flex items-center gap-1.5">
+                          {info.has_server_key && (
+                            <Badge variant="secondary">Free tier included</Badge>
+                          )}
+                          {isSaved && <Badge variant="success">Configured</Badge>}
+                        </div>
+                      </div>
+
+                      <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+                        <div className="relative min-w-0 flex-1">
+                          <Input
+                            id={inputId}
+                            type={isRevealed ? "text" : "password"}
+                            autoComplete="off"
+                            spellCheck={false}
+                            value={inputKeys[providerKey] || ""}
+                            onChange={(e) => {
+                              setInputKeys((prev) => ({
+                                ...prev,
+                                [providerKey]: e.target.value,
+                              }));
+                              setDirtyProviders((prev) =>
+                                new Set(prev).add(providerKey)
+                              );
+                            }}
+                            placeholder={`Enter ${info.display_name} key (${info.key_prefix}…)`}
+                            aria-describedby={status?.msg ? statusId : undefined}
+                            className="pr-9 font-mono text-[13px]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setRevealed((prev) => ({
+                                ...prev,
+                                [providerKey]: !prev[providerKey],
+                              }))
+                            }
+                            aria-label={isRevealed ? "Hide API key" : "Show API key"}
+                            className="absolute top-1/2 right-2 inline-flex size-7 -translate-y-1/2 items-center justify-center rounded-[var(--radius-xs)] text-[var(--text-tertiary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                          >
+                            {isRevealed ? (
+                              <EyeOff className="size-3.5" aria-hidden="true" />
+                            ) : (
+                              <Eye className="size-3.5" aria-hidden="true" />
+                            )}
+                          </button>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <Button
+                            size="default"
+                            disabled={!(inputKeys[providerKey] || "").trim()}
+                            onClick={() => handleSave(providerKey)}
+                          >
+                            Save
+                          </Button>
+                          {isSaved && (
+                            <>
+                              <Button
+                                size="default"
+                                variant="outline"
+                                disabled={status?.loading}
+                                onClick={() => handleTest(providerKey)}
+                              >
+                                {status?.loading && (
+                                  <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                                )}
+                                {status?.loading ? "Testing…" : "Test"}
+                              </Button>
+                              <Button
+                                size="icon"
+                                variant="ghost"
+                                aria-label={`Remove ${info.display_name} API key`}
+                                onClick={() => setPendingRemove(providerKey)}
+                              >
+                                <Trash2
+                                  className="size-4 text-[var(--status-danger)]"
+                                  aria-hidden="true"
+                                />
+                              </Button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Reserved height avoids layout shift when status appears */}
+                      <div className="mt-2 min-h-[20px]" aria-live="polite">
+                        {status?.msg && (
+                          <p
+                            id={statusId}
+                            className={cn(
+                              "inline-flex items-center gap-1.5 text-[12.5px] font-medium",
+                              status.valid === true
+                                ? "text-[var(--status-success)]"
+                                : status.valid === false
+                                  ? "text-[var(--status-danger)]"
+                                  : "text-[var(--text-secondary)]"
+                            )}
+                          >
+                            {status.valid === true && (
+                              <Check className="size-3.5" aria-hidden="true" />
+                            )}
+                            {status.valid === false && (
+                              <AlertCircle className="size-3.5" aria-hidden="true" />
+                            )}
+                            {status.msg}
+                          </p>
+                        )}
                       </div>
                     </div>
+                  );
+                })}
+              </div>
+            </>
+          ) : (
+            <section className="rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-xs)] sm:p-7">
+              <h2 className="text-[18px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
+                Privacy &amp; data storage
+              </h2>
+              <div className="mt-4 space-y-3 text-[14px] leading-[1.65] text-[var(--text-secondary)]">
+                <p>
+                  GitDecode keeps user-supplied LLM keys strictly in client-side{" "}
+                  <code className="font-mono text-[12.5px]">localStorage</code>. They are
+                  held in memory only while processing a single request and are never
+                  written to server logs or PostgreSQL tables.
+                </p>
+                <p>
+                  Indexed repository AST graphs and conversation records are partitioned
+                  per authenticated user account using Supabase Row-Level Security.
+                </p>
+              </div>
+            </section>
+          )}
+        </div>
+      </div>
 
-                    <div className={styles.inputGroup}>
-                      <input
-                        type="password"
-                        placeholder={`Enter ${info.display_name} API Key (${info.key_prefix}...)`}
-                        value={inputKeys[key] || ""}
-                        onChange={(e) => setInputKeys({ ...inputKeys, [key]: e.target.value })}
-                        className={styles.keyInput}
-                      />
-                      <button
-                        onClick={() => handleSave(key)}
-                        className={`${styles.actionBtn} ${styles.saveBtn}`}
-                      >
-                        Save
-                      </button>
-                      {isSaved && (
-                        <>
-                          <button
-                            onClick={() => handleTestKey(key)}
-                            className={`${styles.actionBtn} ${styles.testBtn}`}
-                            disabled={status?.loading}
-                          >
-                            {status?.loading ? "Testing..." : "Test"}
-                          </button>
-                          <button
-                            onClick={() => handleRemove(key)}
-                            className={`${styles.actionBtn} ${styles.removeBtn}`}
-                          >
-                            Remove
-                          </button>
-                        </>
-                      )}
-                    </div>
-
-                    {status?.msg && (
-                      <div className={`${styles.statusMsg} ${status.valid ? styles.statusValid : styles.statusInvalid}`}>
-                        {status.valid ? "✓ " : status.valid === false ? "✕ " : "ℹ "}
-                        {status.msg}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </>
-        )}
-
-        {activeTab === "about" && (
-          <div>
-            <header className={styles.header}>
-              <h1 className={styles.title}>About GitDecode BYOK</h1>
-              <p className={styles.subtitle}>
-                GitDecode uses Vectorless RAG and multi-agent workflows to parse and analyze GitHub codebases.
-              </p>
-            </header>
-            <div style={{ lineHeight: "1.7", color: "var(--color-text-secondary)", fontSize: "0.95rem" }}>
-              <p>
-                <strong>Architecture:</strong> Unlike traditional vector RAG, GitDecode parses code AST structures with tree-sitter, builds a JSON dependency graph, and uses graph BFS to assemble exact code context.
-              </p>
-              <p style={{ marginTop: 12 }}>
-                <strong>BYOK Security:</strong> Your API keys remain strictly on your client device. When you ask a question, the key is included in the request body, processed in-memory by our agent pipeline, and immediately garbage-collected.
-              </p>
-            </div>
-          </div>
-        )}
-      </main>
+      <AlertDialog
+        open={Boolean(pendingRemove)}
+        onOpenChange={(o) => {
+          if (!o) setPendingRemove(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Remove API key?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This deletes the saved{" "}
+              {pendingRemove ? providers[pendingRemove]?.display_name : ""} key from
+              this browser. You can re-add it anytime.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose variant="outline">Cancel</AlertDialogClose>
+            <Button variant="destructive-solid" onClick={handleConfirmRemove}>
+              Remove key
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

@@ -1,7 +1,9 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
-import { createPortal } from "react-dom";
+import { useState, useEffect, useCallback } from "react";
+import { Maximize2, ZoomIn, ZoomOut, RotateCcw, Copy, Check, Loader2, AlertCircle } from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
 
 interface MermaidDiagramProps {
   chart: string;
@@ -9,62 +11,23 @@ interface MermaidDiagramProps {
   isGenerating?: boolean;
 }
 
-/**
- * Renders a Mermaid.js diagram with interactive pan & zoom controls.
- * Dynamically imports mermaid to keep the bundle lightweight.
- * Supports dedicated full-size panel layout or inline expandable preview cards.
- */
-export function MermaidDiagram({ chart, isDedicatedView = false, isGenerating = false }: MermaidDiagramProps) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [svg, setSvg] = useState<string>("");
-  const [error, setError] = useState<string>("");
+export function MermaidDiagram({
+  chart,
+  isDedicatedView = false,
+  isGenerating = false,
+}: MermaidDiagramProps) {
+  const [svg, setSvg] = useState("");
+  const [error, setError] = useState("");
+  const [copied, setCopied] = useState(false);
 
-  // Zoom & Pan state
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isPanning, setIsPanning] = useState(false);
   const [panStart, setPanStart] = useState({ x: 0, y: 0 });
-  
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [mounted, setMounted] = useState(false);
-
-  const LOADING_PHRASES = [
-    "Analyzing architecture...",
-    "Mapping code dependencies...",
-    "Rendering nodes...",
-    "Generating diagram..."
-  ];
-  
-  const [loadingText, setLoadingText] = useState(LOADING_PHRASES[0]);
-  const [delayedIsGenerating, setDelayedIsGenerating] = useState(isGenerating);
 
   useEffect(() => {
-    if (isGenerating) {
-      setDelayedIsGenerating(true);
-    } else {
-      const timeout = setTimeout(() => {
-        setDelayedIsGenerating(false);
-      }, 6000);
-      return () => clearTimeout(timeout);
-    }
-  }, [isGenerating]);
-
-  useEffect(() => {
-    if (!delayedIsGenerating) return;
-    let idx = 0;
-    const interval = setInterval(() => {
-      idx = (idx + 1) % LOADING_PHRASES.length;
-      setLoadingText(LOADING_PHRASES[idx]);
-    }, 1500);
-    return () => clearInterval(interval);
-  }, [delayedIsGenerating]);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  useEffect(() => {
-    if (!chart || typeof window === "undefined" || delayedIsGenerating) return;
+    if (!chart || typeof window === "undefined" || isGenerating) return;
 
     let isMounted = true;
     setError("");
@@ -76,35 +39,51 @@ export function MermaidDiagram({ chart, isDedicatedView = false, isGenerating = 
         const mermaid = (await import("mermaid")).default;
         mermaid.initialize({
           startOnLoad: false,
-          theme: "dark",
+          theme: "base",
           securityLevel: "loose",
           suppressErrorRendering: true,
+          themeVariables: {
+            background: "#FFFFFF",
+            primaryColor: "#EAF5EF",
+            primaryTextColor: "#0F1720",
+            primaryBorderColor: "#0F7A4D",
+            secondaryColor: "#F6F7F8",
+            secondaryTextColor: "#0F1720",
+            secondaryBorderColor: "#D4D8DF",
+            tertiaryColor: "#FFFFFF",
+            lineColor: "#636C79",
+            textColor: "#0F1720",
+            nodeBorder: "#0F7A4D",
+            clusterBkg: "#F6F7F8",
+            clusterBorder: "#D4D8DF",
+            fontFamily: "Geist, system-ui, -apple-system, sans-serif",
+            fontSize: "13px",
+          },
         });
 
-        const id = `mermaid-${Math.floor(Math.random() * 100000)}`;
-        
-        // Silence console.error temporarily because Mermaid spams it on incomplete syntax during streaming
-        const originalConsoleError = console.error;
+        const id = `gd-mermaid-${Math.random().toString(36).slice(2, 9)}`;
+        const origError = console.error;
         console.error = () => {};
-        
-        let renderedSvg;
+        let renderedSvg = "";
         try {
           const result = await mermaid.render(id, chart);
           renderedSvg = result.svg;
-        } catch (renderError) {
-          // It's expected to fail while streaming incomplete syntax, so we fail silently
+        } catch {
+          if (isMounted) {
+            setError("Unable to render diagram syntax.");
+          }
           return;
         } finally {
-          console.error = originalConsoleError;
+          console.error = origError;
         }
 
         if (isMounted && renderedSvg) {
           setSvg(renderedSvg);
           setError("");
         }
-      } catch (err) {
+      } catch {
         if (isMounted) {
-          setError("Failed to initialize Mermaid.");
+          setError("Failed to initialize diagram engine.");
         }
       }
     }
@@ -113,478 +92,156 @@ export function MermaidDiagram({ chart, isDedicatedView = false, isGenerating = 
     return () => {
       isMounted = false;
     };
-  }, [chart, delayedIsGenerating]);
+  }, [chart, isGenerating]);
 
-  const handleWheel = (e: React.WheelEvent) => {
-    e.preventDefault();
-    const factor = 1.1;
-    if (e.deltaY < 0) {
-      setZoom((prev) => Math.min(3, prev * factor));
-    } else {
-      setZoom((prev) => Math.max(0.3, prev / factor));
+  const handleCopy = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(chart);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // ignore
     }
+  }, [chart]);
+
+  const resetView = () => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
   };
 
-  const handleMouseDown = (e: React.MouseEvent) => {
-    setIsPanning(true);
-    setPanStart({ x: e.clientX - pan.x, y: e.clientY - pan.y });
-  };
-
-  const handleMouseMove = (e: React.MouseEvent) => {
-    if (!isPanning) return;
-    setPan({ x: e.clientX - panStart.x, y: e.clientY - panStart.y });
-  };
-
-  const handleMouseUp = () => {
-    setIsPanning(false);
-  };
-
-  if (delayedIsGenerating) {
+  if (isGenerating) {
     return (
-      <div
-        style={{
-          width: "480px",
-          maxWidth: "100%",
-          aspectRatio: "1 / 1",
-          margin: "0",
-          padding: "24px",
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          justifyContent: "center",
-          background: "rgba(255, 255, 255, 0.02)",
-          borderRadius: "var(--radius-lg)",
-          border: "1px dashed rgba(255, 255, 255, 0.1)",
-          color: "var(--color-text-dim)",
-          gap: "12px",
-          fontFamily: "var(--font-sans)",
-        }}
-      >
-        <div
-          className="animate-spin"
-          style={{
-            width: "24px",
-            height: "24px",
-            border: "2.5px solid rgba(255,255,255,0.1)",
-            borderTop: "2.5px solid #a8b1ff",
-            borderRadius: "50%"
-          }}
-        />
-        <style dangerouslySetInnerHTML={{ __html: `
-          @keyframes textSlideUp {
-            0% { opacity: 0; transform: translateY(8px); }
-            100% { opacity: 1; transform: translateY(0); }
-          }
-        `}} />
-        <div style={{ position: "relative", width: "100%", height: "20px" }}>
-          <div 
-            key={loadingText}
-            style={{ 
-              position: "absolute",
-              width: "100%",
-              textAlign: "center",
-              fontSize: "0.85rem", 
-              letterSpacing: "0.02em",
-              animation: "textSlideUp 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards"
-            }}
-          >
-            {loadingText}
-          </div>
-        </div>
+      <div className="flex min-h-[200px] items-center justify-center gap-2.5 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-6 text-[13px] text-[var(--text-secondary)]">
+        <Loader2 className="size-4 animate-spin text-[var(--accent)]" aria-hidden="true" />
+        Rendering architecture diagram…
       </div>
     );
   }
 
   if (error) {
     return (
-      <div
-        style={{
-          color: "var(--color-danger)",
-          fontSize: "0.75rem",
-          fontFamily: "var(--font-mono)",
-          whiteSpace: "pre-wrap",
-          width: "100%",
-          padding: 16,
-          overflow: "auto",
-          background: "rgba(239, 68, 68, 0.04)",
-          border: "0.5px solid rgba(239, 68, 68, 0.15)",
-          borderRadius: "var(--radius-md)",
-        }}
-      >
-        {error}
-        <pre style={{ marginTop: 8, fontSize: "0.6875rem", opacity: 0.7 }}>
-          {chart}
-        </pre>
-      </div>
-    );
-  }
-
-  if (!svg) {
-    return (
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "center",
-          alignItems: "center",
-          padding: 24,
-          color: "var(--color-text-tertiary)",
-          fontSize: "0.75rem",
-        }}
-      >
-        <div
-          style={{
-            width: 16,
-            height: 16,
-            border: "2px solid rgba(255,255,255,0.1)",
-            borderTopColor: "#c8ccd4",
-            borderRadius: "50%",
-            animation: "spin 0.8s linear infinite",
-          }}
-        />
-      </div>
-    );
-  }
-
-  // ── Dedicated View Mode ──
-  if (isDedicatedView) {
-    return (
-      <>
-        <style dangerouslySetInnerHTML={{ __html: `
-          .mermaid-diagram-container svg {
-            max-width: 100% !important;
-            height: auto !important;
-          }
-          @keyframes diagramReveal {
-            0% { opacity: 0; transform: scale(0.97) translateY(10px); }
-            100% { opacity: 1; transform: scale(1) translateY(0); }
-          }
-        `}} />
-        <div
-          style={{
-            width: "100%",
-            height: "65vh",
-            position: "relative",
-            overflow: "hidden",
-            background: "rgba(255, 255, 255, 0.015)",
-            border: "0.5px solid rgba(255, 255, 255, 0.08)",
-            borderRadius: "var(--radius-xl)",
-            boxShadow: "inset 0 1px 0 0 rgba(255, 255, 255, 0.04), 0 4px 24px rgba(0,0,0,0.4)",
-            cursor: isPanning ? "grabbing" : "grab",
-            animation: "diagramReveal 2.5s cubic-bezier(0.16, 1, 0.3, 1) forwards",
-          }}
-          onWheel={handleWheel}
-          onMouseDown={handleMouseDown}
-          onMouseMove={handleMouseMove}
-          onMouseUp={handleMouseUp}
-          onMouseLeave={handleMouseUp}
-        >
-          {/* Controls hint */}
-          <div style={{
-            position: "absolute",
-            top: 12,
-            left: 16,
-            zIndex: 10,
-            fontSize: "0.6875rem",
-            fontFamily: "var(--font-mono)",
-            color: "var(--color-text-secondary)",
-            letterSpacing: "0.05em",
-          }}>
-            Drag to pan, scroll to zoom
-          </div>
-
-          {/* Full size Diagram rendering */}
-          <div
-            className="mermaid-diagram-container"
-            ref={ref}
-            dangerouslySetInnerHTML={{ __html: svg }}
-            style={{
-              transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-              transformOrigin: "center center",
-              width: "100%",
-              height: "100%",
-              display: "flex",
-              justifyContent: "center",
-              alignItems: "center",
-            }}
-          />
-
-          {/* Direct Controls overlay */}
-          <div style={{
-            position: "absolute",
-            bottom: 16,
-            right: 16,
-            display: "flex",
-            gap: 6,
-            zIndex: 10,
-          }}>
-            {[
-              { label: "+", action: () => setZoom(z => Math.min(3, z * 1.2)) },
-              { label: "−", action: () => setZoom(z => Math.max(0.3, z / 1.2)) },
-              { label: "⟲", action: () => { setZoom(1); setPan({ x: 0, y: 0 }); } },
-            ].map((btn, i) => (
-              <button key={i} onClick={btn.action} style={{
-                width: 32,
-                height: 32,
-                borderRadius: 8,
-                border: "0.5px solid rgba(255,255,255,0.1)",
-                background: "rgba(0,0,0,0.6)",
-                color: "rgba(255,255,255,0.7)",
-                fontSize: "0.875rem",
-                cursor: "pointer",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                backdropFilter: "blur(8px)",
-              }}>
-                {btn.label}
-              </button>
-            ))}
-          </div>
+      <div className="flex items-start gap-2.5 rounded-[var(--radius-md)] border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] p-4 text-[13px] text-[var(--status-danger)]">
+        <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+        <div>
+          <p className="font-medium">{error}</p>
+          <p className="mt-1 text-[12px] opacity-85">
+            Copy the raw source to inspect or regenerate the diagram.
+          </p>
         </div>
-      </>
+      </div>
     );
   }
 
-  // ── Standard/Chat Preview & Modal Mode ──
-  const modalJSX = (
+  const canvas = (heightClass: string) => (
     <div
-      className="mermaid-modal-backdrop"
-      onClick={() => setIsModalOpen(false)}
+      className={`relative overflow-hidden rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[#FAFBFC] ${heightClass}`}
       style={{
-        position: "fixed",
-        inset: 0,
-        zIndex: 9999,
-        background: "rgba(10, 10, 12, 0.6)",
-        backdropFilter: "blur(16px) saturate(140%)",
-        display: "flex",
-        justifyContent: "center",
-        alignItems: "center",
-        animation: "fadeIn 200ms ease-out",
+        backgroundImage:
+          "radial-gradient(rgba(15, 23, 32, 0.06) 1px, transparent 1px)",
+        backgroundSize: "18px 18px",
+        cursor: isPanning ? "grabbing" : "grab",
       }}
+      onWheel={(e) => {
+        e.preventDefault();
+        setZoom((prev) =>
+          e.deltaY < 0 ? Math.min(3, prev * 1.1) : Math.max(0.35, prev / 1.1)
+        );
+      }}
+      onMouseDown={(e) => {
+        setIsPanning(true);
+        setPanStart({ x: e.clientX - pan.x, y: e.clientY - pan.y });
+      }}
+      onMouseMove={(e) => {
+        if (!isPanning) return;
+        setPan({ x: e.clientX - panStart.x, y: e.clientY - panStart.y });
+      }}
+      onMouseUp={() => setIsPanning(false)}
+      onMouseLeave={() => setIsPanning(false)}
     >
+      {/* Toolbar */}
       <div
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          width: "92vw",
-          height: "88vh",
-          position: "relative",
-          overflow: "hidden",
-          background: "rgba(20, 20, 25, 0.65)",
-          border: "1px solid rgba(255, 255, 255, 0.08)",
-          backdropFilter: "blur(20px)",
-          borderRadius: "var(--radius-xl)",
-          boxShadow: "0 24px 60px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.05)",
-          cursor: isPanning ? "grabbing" : "grab",
-        }}
-        onWheel={handleWheel}
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-        onMouseLeave={handleMouseUp}
+        className="absolute top-2.5 right-2.5 z-10 flex items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] p-1 shadow-[var(--shadow-sm)]"
+        onMouseDown={(e) => e.stopPropagation()}
       >
-        {/* Modal header bar */}
-        <div style={{
-          position: "absolute",
-          top: 0,
-          left: 0,
-          right: 0,
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          padding: "12px 20px",
-          zIndex: 10,
-          background: "linear-gradient(to bottom, rgba(8,8,10,0.9) 0%, transparent 100%)",
-        }}>
-          <span style={{
-            fontSize: "0.6875rem",
-            fontFamily: "var(--font-mono)",
-            color: "var(--color-text-secondary)",
-            letterSpacing: "0.05em",
-          }}>
-            DIAGRAM — Pan to move, scroll to zoom
-          </span>
-          
-          <button
-            onClick={() => setIsModalOpen(false)}
-            style={{
-              width: 32,
-              height: 32,
-              borderRadius: 8,
-              border: "0.5px solid rgba(255,255,255,0.1)",
-              background: "rgba(255,255,255,0.05)",
-              color: "var(--color-text)",
-              cursor: "pointer",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              transition: "all 200ms",
-            }}
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label="Zoom out"
+          onClick={() => setZoom((z) => Math.max(0.35, z - 0.15))}
+        >
+          <ZoomOut className="size-3.5" aria-hidden="true" />
+        </Button>
+        <span className="min-w-[40px] text-center font-mono text-[11px] text-[var(--text-secondary)] tabular-nums">
+          {Math.round(zoom * 100)}%
+        </span>
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label="Zoom in"
+          onClick={() => setZoom((z) => Math.min(3, z + 0.15))}
+        >
+          <ZoomIn className="size-3.5" aria-hidden="true" />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label="Reset zoom"
+          onClick={resetView}
+        >
+          <RotateCcw className="size-3.5" aria-hidden="true" />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label="Copy Mermaid source"
+          onClick={handleCopy}
+        >
+          {copied ? (
+            <Check className="size-3.5 text-[var(--status-success)]" aria-hidden="true" />
+          ) : (
+            <Copy className="size-3.5" aria-hidden="true" />
+          )}
+        </Button>
+        {!isDedicatedView && (
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label="Open fullscreen diagram"
+            onClick={() => setIsModalOpen(true)}
           >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <line x1="18" y1="6" x2="6" y2="18"/>
-              <line x1="6" y1="6" x2="18" y2="18"/>
-            </svg>
-          </button>
-        </div>
+            <Maximize2 className="size-3.5" aria-hidden="true" />
+          </Button>
+        )}
+      </div>
 
-        {/* Full-viewport diagram with pan/zoom */}
+      {svg ? (
         <div
-          className="mermaid-diagram-container"
-          dangerouslySetInnerHTML={{ __html: svg }}
+          className="flex h-full w-full items-center justify-center p-6 select-none"
           style={{
             transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-            transformOrigin: "center center",
-            width: "100%",
-            height: "100%",
-            display: "flex",
-            justifyContent: "center",
-            alignItems: "center",
+            transformOrigin: "center",
           }}
+          dangerouslySetInnerHTML={{ __html: svg }}
         />
-
-        {/* Zoom controls (bottom-right) */}
-        <div style={{
-          position: "absolute",
-          bottom: 16,
-          right: 16,
-          display: "flex",
-          gap: 6,
-          zIndex: 10,
-        }}>
-          {[
-            { label: "+", action: () => setZoom(z => Math.min(3, z * 1.2)) },
-            { label: "−", action: () => setZoom(z => Math.max(0.3, z / 1.2)) },
-            { label: "⟲", action: () => { setZoom(1); setPan({ x: 0, y: 0 }); } },
-          ].map((btn, i) => (
-            <button key={i} onClick={btn.action} style={{
-              width: 32,
-              height: 32,
-              borderRadius: 8,
-              border: "0.5px solid rgba(255,255,255,0.1)",
-              background: "rgba(0,0,0,0.6)",
-              color: "rgba(255,255,255,0.7)",
-              fontSize: "0.875rem",
-              cursor: "pointer",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              backdropFilter: "blur(8px)",
-            }}>
-              {btn.label}
-            </button>
-          ))}
+      ) : (
+        <div className="flex h-full items-center justify-center text-[13px] text-[var(--text-tertiary)]">
+          Preparing diagram…
         </div>
-      </div>
+      )}
     </div>
   );
 
   return (
     <>
-      <style dangerouslySetInnerHTML={{ __html: `
-        .mermaid-diagram-container svg {
-          max-width: none !important;
-          height: auto !important;
-        }
-        @keyframes diagramReveal {
-          0% { opacity: 0; transform: scale(0.97) translateY(10px); }
-          100% { opacity: 1; transform: scale(1) translateY(0); }
-        }
-      `}} />
-
-      {/* ── Inline Full-Width Preview Card ── */}
-      <div
-        className="mermaid-preview-card"
-        onClick={() => {
-          setZoom(1);
-          setPan({ x: 0, y: 0 });
-          setIsModalOpen(true);
-        }}
-        style={{
-          width: "100%",
-          margin: "32px 0",
-          position: "relative",
-          cursor: "pointer",
-          background: "rgba(255, 255, 255, 0.015)",
-          border: "0.5px solid rgba(255, 255, 255, 0.08)",
-          borderRadius: "var(--radius-lg)",
-          boxShadow: 
-            "inset 0 1px 0 0 rgba(255, 255, 255, 0.04)," +
-            "inset 0 -1px 0 0 rgba(0, 0, 0, 0.2)," +
-            "0 4px 24px -8px rgba(0, 0, 0, 0.4)",
-          transition: "all 300ms cubic-bezier(0.32, 0.72, 0, 1)",
-          overflow: "hidden",
-        }}
-        onMouseEnter={(e) => {
-          e.currentTarget.style.borderColor = "rgba(200, 204, 212, 0.2)";
-          e.currentTarget.style.background = "rgba(255, 255, 255, 0.03)";
-        }}
-        onMouseLeave={(e) => {
-          e.currentTarget.style.borderColor = "rgba(255, 255, 255, 0.08)";
-          e.currentTarget.style.background = "rgba(255, 255, 255, 0.015)";
-        }}
-      >
-        {/* Premium header bar */}
-        <div className="mermaid-card-header" style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          padding: "8px 14px",
-          borderBottom: "0.5px solid rgba(255, 255, 255, 0.04)",
-          background: "rgba(255, 255, 255, 0.02)",
-        }}>
-          <span style={{
-            fontSize: "0.625rem",
-            fontFamily: "var(--font-mono)",
-            color: "var(--color-text-tertiary)",
-            textTransform: "uppercase",
-            letterSpacing: "0.08em",
-            display: "flex",
-            alignItems: "center",
-            gap: 6,
-          }}>
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <rect x="3" y="3" width="7" height="7" rx="1"/>
-              <rect x="14" y="3" width="7" height="7" rx="1"/>
-              <rect x="8" y="14" width="7" height="7" rx="1"/>
-            </svg>
-            DIAGRAM
-          </span>
-          
-          <span className="mermaid-expand-hint" style={{
-            fontSize: "0.5625rem",
-            color: "var(--color-text-tertiary)",
-            display: "flex",
-            alignItems: "center",
-            gap: 4,
-            opacity: 0.6,
-          }}>
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <polyline points="15 3 21 3 21 9"/>
-              <polyline points="9 21 3 21 3 15"/>
-              <line x1="21" y1="3" x2="14" y2="10"/>
-              <line x1="3" y1="21" x2="10" y2="14"/>
-            </svg>
-            Click to expand
-          </span>
-        </div>
-
-        {/* Diagram render (full width, natural height) */}
-        <div
-          dangerouslySetInnerHTML={{ __html: svg }}
-          style={{
-            width: "100%",
-            padding: "24px",
-            display: "flex",
-            justifyContent: "center",
-            alignItems: "center",
-            transformOrigin: "center center",
-            pointerEvents: "none",
-          }}
-        />
-      </div>
-
-      {/* Render modal in portal on body */}
-      {isModalOpen && mounted && typeof document !== "undefined" && createPortal(modalJSX, document.body)}
+      {canvas(isDedicatedView ? "h-[calc(100dvh-160px)] min-h-[420px]" : "h-[320px]")}
+      <Dialog open={isModalOpen} onOpenChange={setIsModalOpen}>
+        <DialogContent className="max-w-[92vw] sm:max-w-[92vw]">
+          <DialogHeader>
+            <DialogTitle>Architecture diagram</DialogTitle>
+          </DialogHeader>
+          {canvas("h-[72dvh]")}
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

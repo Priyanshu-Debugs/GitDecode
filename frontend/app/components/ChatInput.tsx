@@ -1,13 +1,15 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
-import styles from "@/app/dashboard/dashboard.module.css";
+import Link from "next/link";
+import { ArrowUp, AlertCircle, KeyRound } from "lucide-react";
 import ModelSelector from "./ModelSelector";
 import { getRateLimitStatus } from "@/app/lib/api";
-import { useAuth } from "@/app/lib/useAuth";
 import { useSubscription } from "@/app/lib/useSubscription";
-import Link from "next/link";
 import { useLocalKeys } from "@/app/lib/useLocalKeys";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
 
 interface ChatInputProps {
   repoId?: string;
@@ -17,19 +19,28 @@ interface ChatInputProps {
   onLimitReached?: () => void;
 }
 
-export default function ChatInput({ repoId, onSend, disabled, initialValue = "", onLimitReached }: ChatInputProps) {
-  const { user } = useAuth(false);
+export default function ChatInput({
+  repoId,
+  onSend,
+  disabled,
+  initialValue = "",
+  onLimitReached,
+}: ChatInputProps) {
   const { isPro } = useSubscription();
   const [value, setValue] = useState(initialValue);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const [rateLimit, setRateLimit] = useState<{ remaining_daily: number, remaining_monthly: number, is_developer: boolean, is_pro?: boolean } | null>(null);
+  const [rateLimit, setRateLimit] = useState<{
+    remaining_daily: number;
+    remaining_monthly: number;
+    is_developer: boolean;
+    is_pro?: boolean;
+  } | null>(null);
   const { getPreference, getKey } = useLocalKeys();
   const pref = getPreference();
-  const hasOwnKey = !!getKey(pref.provider || "google");
-  
-  // A heuristic: if it's default google model and user has no key, they are using the default model
+  const hasOwnKey = Boolean(getKey(pref.provider || "google"));
   const isDefaultModel = (!pref.provider || pref.provider === "google") && !hasOwnKey;
-  const isPremiumUser = isPro || Boolean(rateLimit?.is_pro) || Boolean(rateLimit?.is_developer);
+  const isPremiumUser =
+    isPro || Boolean(rateLimit?.is_pro) || Boolean(rateLimit?.is_developer);
 
   const fetchRateLimit = async () => {
     if (!repoId || !isDefaultModel) {
@@ -39,14 +50,20 @@ export default function ChatInput({ repoId, onSend, disabled, initialValue = "",
     try {
       const res = await getRateLimitStatus(repoId);
       setRateLimit(res);
-      if (res && res.remaining_daily === 0 && !res.is_developer && !res.is_pro && !isPro && onLimitReached) {
+      if (
+        res &&
+        res.remaining_daily === 0 &&
+        !res.is_developer &&
+        !res.is_pro &&
+        !isPro &&
+        onLimitReached
+      ) {
         onLimitReached();
       }
-    } catch (e) {
-      console.error("Failed to fetch rate limit status", e);
+    } catch {
+      // ignore transient error
     }
   };
-
 
   useEffect(() => {
     setValue(initialValue);
@@ -54,24 +71,26 @@ export default function ChatInput({ repoId, onSend, disabled, initialValue = "",
 
   useEffect(() => {
     fetchRateLimit();
-    // Poll every 10 seconds just in case
-    const interval = setInterval(fetchRateLimit, 10000);
-    return () => clearInterval(interval);
-  }, [repoId, isDefaultModel]);
-  
-  // Re-fetch after a short delay when disabled changes (meaning message might have finished sending)
+  }, [repoId, isDefaultModel]); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     if (!disabled) {
-      setTimeout(fetchRateLimit, 500);
+      const t = window.setTimeout(fetchRateLimit, 500);
+      return () => window.clearTimeout(t);
     }
-  }, [disabled]);
+  }, [disabled]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      handleSubmit();
-    }
-  };
+  // Auto-grow textarea height smoothly up to 160px
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [value]);
+
+  const isLimitReached = Boolean(
+    !isPremiumUser && rateLimit && rateLimit.remaining_daily === 0 && isDefaultModel
+  );
 
   const handleSubmit = () => {
     if (!value.trim() || disabled || isLimitReached) return;
@@ -79,115 +98,53 @@ export default function ChatInput({ repoId, onSend, disabled, initialValue = "",
     setValue("");
   };
 
-  const isLimitReached = Boolean(!isPremiumUser && rateLimit && rateLimit.remaining_daily === 0 && isDefaultModel);
-
   return (
-    <div style={{ width: '100%' }}>
+    <div className="w-full">
       {isLimitReached && (
-        <div style={{
-          width: '100%',
-          background: 'var(--color-surface)',
-          border: '1px solid rgba(248, 113, 113, 0.3)',
-          borderRadius: '16px',
-          padding: '20px 24px',
-          marginBottom: '16px',
-          boxShadow: '0 12px 36px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(248, 113, 113, 0.15) inset',
-          color: 'var(--color-text)',
-          position: 'relative',
-          overflow: 'hidden'
-        }}>
-          {/* Glowing Top Accent Line */}
-          <div style={{
-            position: 'absolute',
-            top: 0, left: '5%', right: '5%', height: '2px',
-            background: 'linear-gradient(90deg, transparent, #ef4444, transparent)',
-            opacity: 0.85
-          }} />
-          
-          <div style={{ display: 'flex', alignItems: 'center', gap: '14px', marginBottom: '14px' }}>
-            <div style={{
-              background: 'rgba(248, 113, 113, 0.1)',
-              color: '#ef4444',
-              border: '1px solid rgba(248, 113, 113, 0.25)',
-              borderRadius: '12px',
-              width: '40px',
-              height: '40px',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              flexShrink: 0
-            }}>
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="12" cy="12" r="10"></circle>
-                <line x1="12" y1="8" x2="12" y2="12"></line>
-                <line x1="12" y1="16" x2="12.01" y2="16"></line>
-              </svg>
-            </div>
-            <div>
-              <h3 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 600, color: 'var(--color-text)', letterSpacing: '-0.01em' }}>
-                Daily Usage Limit Reached (0/3 Messages)
+        <div
+          role="alert"
+          className="mb-3 rounded-[var(--radius-md)] border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] p-4"
+        >
+          <div className="flex items-start gap-3">
+            <AlertCircle
+              className="mt-0.5 size-4.5 shrink-0 text-[var(--status-danger)]"
+              aria-hidden="true"
+            />
+            <div className="min-w-0 flex-1">
+              <h3 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                Daily free message limit reached (0/3)
               </h3>
-              <p style={{ margin: '3px 0 0 0', fontSize: '0.8125rem', color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
-                You have reached your daily limit of 3 free messages using the default model. Bring your own API key or upgrade to Pro to continue.
+              <p className="mt-0.5 text-[13px] leading-relaxed text-[var(--text-secondary)]">
+                Add your own LLM provider key in Settings or upgrade to Developer
+                Pro to continue asking questions.
               </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  render={<Link href="/dashboard/settings" />}
+                >
+                  <KeyRound className="size-3.5" aria-hidden="true" />
+                  Configure API key
+                </Button>
+                <Button size="sm" render={<Link href="/pricing" />}>
+                  Upgrade to Pro
+                </Button>
+              </div>
             </div>
-          </div>
-          
-          <div style={{ display: 'flex', gap: '12px', marginTop: '16px', flexWrap: 'wrap' }}>
-            <Link 
-              href="/dashboard/settings" 
-              className="btn btn-ghost btn-sm" 
-              style={{ 
-                padding: '9px 16px', 
-                border: '1px solid var(--color-border-hover)', 
-                background: 'var(--color-surface-elevated)', 
-                color: 'var(--color-text)', 
-                fontSize: '0.8125rem',
-                borderRadius: '10px',
-                fontWeight: 500,
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '8px'
-              }}
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <rect x="2" y="6" width="20" height="12" rx="2" />
-                <path d="M6 12h4" />
-                <circle cx="16" cy="12" r="2" />
-              </svg>
-              Configure API Key
-            </Link>
-
-            <Link 
-              href="/pricing" 
-              className="btn btn-sm" 
-              style={{ 
-                padding: '9px 18px', 
-                background: 'var(--color-primary)', 
-                color: 'var(--color-primary-text)', 
-                fontSize: '0.8125rem',
-                fontWeight: 600,
-                borderRadius: '10px',
-                border: '1px solid rgba(255, 255, 255, 0.2)',
-                boxShadow: '0 4px 16px rgba(131, 193, 103, 0.25)',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '8px'
-              }}
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
-              </svg>
-              Upgrade to Pro
-            </Link>
           </div>
         </div>
       )}
 
-      <div className={styles.chatInputBoxFull} style={{ position: 'relative' }}>
+      <div
+        className={cn(
+          "rounded-[var(--radius-lg)] border border-[var(--border-default)] bg-[var(--bg-surface)] p-2.5 shadow-[var(--shadow-sm)] transition-[border-color,box-shadow] duration-[var(--dur-micro)]",
+          !isLimitReached &&
+            "focus-within:border-[var(--accent)] focus-within:shadow-[0_0_0_3px_rgba(15,122,77,0.10)]"
+        )}
+      >
         <textarea
           ref={textareaRef}
-          placeholder={isLimitReached ? "Daily free message limit reached (0/3). Configure API Key or upgrade to continue." : "Ask anything about the codebase..."}
           rows={1}
           value={value}
           onChange={(e) => setValue(e.target.value)}
@@ -198,83 +155,46 @@ export default function ChatInput({ repoId, onSend, disabled, initialValue = "",
             }
           }}
           disabled={disabled || isLimitReached}
-          style={{
-            background: "transparent",
-            border: "none",
-            outline: "none",
-            resize: "none",
-            width: "100%",
-            padding: "4px 8px",
-            fontSize: "0.8125rem",
-            color: isLimitReached ? "var(--color-text-tertiary)" : "var(--color-text)",
-            minHeight: "40px",
-            maxHeight: "120px",
-            fontFamily: "var(--font-sans)",
-            cursor: isLimitReached ? "not-allowed" : "text"
-          }}
+          aria-label="Ask a question about this repository"
+          placeholder={
+            isLimitReached
+              ? "Daily limit reached. Add an API key or upgrade to continue."
+              : "Ask anything about this codebase…"
+          }
+          className="min-h-[44px] max-h-[160px] w-full resize-none bg-transparent px-2 py-1.5 text-[14px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:outline-none disabled:cursor-not-allowed disabled:text-[var(--text-tertiary)]"
         />
-        <div className={styles.chatToolbar}>
-          <div className={styles.chatToolbarLeft}>
+
+        <div className="mt-1.5 flex items-center justify-between gap-2 px-1">
+          <div className="flex flex-wrap items-center gap-2">
             <ModelSelector />
             {rateLimit && !isPremiumUser && isDefaultModel && (
-              <span style={{ 
-                fontSize: '0.725rem', 
-                fontWeight: 500,
-                color: rateLimit.remaining_daily === 0 ? 'var(--color-error)' : rateLimit.remaining_daily === 1 ? '#f59e0b' : 'var(--color-text-secondary)',
-                background: rateLimit.remaining_daily === 0 ? 'rgba(239, 68, 68, 0.12)' : 'var(--color-surface-elevated)',
-                border: rateLimit.remaining_daily === 0 ? '1px solid rgba(239, 68, 68, 0.3)' : '1px solid var(--color-border)',
-                padding: '2px 10px',
-                borderRadius: '12px',
-                marginLeft: '8px',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '4px'
-              }}>
-                {rateLimit.remaining_daily === 0 ? '0/3 Daily Messages (Limit Reached)' : `${rateLimit.remaining_daily}/3 Daily Messages`}
-              </span>
+              <Badge
+                variant={
+                  rateLimit.remaining_daily === 0
+                    ? "destructive"
+                    : rateLimit.remaining_daily === 1
+                      ? "warning"
+                      : "secondary"
+                }
+                className="tabular-nums"
+              >
+                {rateLimit.remaining_daily}/3 daily
+              </Badge>
             )}
             {isPremiumUser && (
-              <span style={{ 
-                fontSize: '0.7rem', 
-                color: '#d4af37',
-                background: 'rgba(212, 175, 55, 0.12)',
-                border: '1px solid #d4af37',
-                padding: '2px 9px',
-                borderRadius: '12px',
-                marginLeft: '8px',
-                fontWeight: 700,
-                letterSpacing: '0.02em',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '4px'
-              }}>
-                Pro
-              </span>
+              <Badge variant="default">Pro</Badge>
             )}
           </div>
-          <div className={styles.chatToolbarRight}>
-            <button
-              className="btn btn-primary btn-sm"
-              onClick={handleSubmit}
-              disabled={disabled || !value.trim() || isLimitReached}
-              style={{
-                width: 32,
-                height: 32,
-                padding: 0,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                borderRadius: "50%",
-                opacity: disabled || !value.trim() || isLimitReached ? 0.5 : 1,
-                cursor: isLimitReached ? "not-allowed" : "pointer"
-              }}
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <line x1="22" y1="2" x2="11" y2="13" />
-                <polygon points="22 2 15 22 11 13 2 9 22 2" />
-              </svg>
-            </button>
-          </div>
+
+          <button
+            type="button"
+            onClick={handleSubmit}
+            disabled={disabled || !value.trim() || isLimitReached}
+            aria-label="Send message"
+            className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-white shadow-[var(--shadow-xs)] transition-[background-color,transform,opacity] duration-[var(--dur-micro)] ease-[var(--ease-out)] hover:bg-[var(--accent-hover)] active:scale-[0.94] disabled:cursor-not-allowed disabled:bg-[var(--bg-hover)] disabled:text-[var(--text-disabled)] disabled:shadow-none"
+          >
+            <ArrowUp className="size-4" aria-hidden="true" />
+          </button>
         </div>
       </div>
     </div>

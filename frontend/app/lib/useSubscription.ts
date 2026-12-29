@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { getUserSubscription } from "@/app/lib/api";
+import { getSupabase } from "@/app/lib/supabase";
 
 export interface SubscriptionInfo {
   plan: "free" | "pro";
@@ -41,16 +42,29 @@ export function useSubscription() {
   });
   const [loading, setLoading] = useState<boolean>(() => !subscription);
 
-  const refreshSubscription = async () => {
-    try {
-      const info = await getUserSubscription();
-      setSubscription(info);
-      if (typeof window !== "undefined") {
-        localStorage.setItem(SUBSC_CACHE_KEY, JSON.stringify(info));
+  const fallbackToFree = useCallback(() => {
+    setSubscription((prev) =>
+      prev ?? {
+        plan: "free",
+        is_pro: false,
+        limits: DEFAULT_FREE_LIMITS,
+        started_at: null,
+        expires_at: null,
       }
-    } catch (err) {
-      console.error("Failed to fetch user subscription, falling back to default free plan:", err);
-      if (!subscription) {
+    );
+  }, []);
+
+  const refreshSubscription = useCallback(async () => {
+    try {
+      const supabase = getSupabase();
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+
+      if (!session?.access_token) {
+        if (typeof window !== "undefined") {
+          localStorage.removeItem(SUBSC_CACHE_KEY);
+        }
         setSubscription({
           plan: "free",
           is_pro: false,
@@ -58,15 +72,36 @@ export function useSubscription() {
           started_at: null,
           expires_at: null,
         });
+        return;
       }
+
+      const info = await getUserSubscription();
+      setSubscription(info);
+      if (typeof window !== "undefined") {
+        localStorage.setItem(SUBSC_CACHE_KEY, JSON.stringify(info));
+      }
+    } catch (err) {
+      console.warn(
+        "Subscription lookup unavailable, falling back to default free plan:",
+        err instanceof Error ? err.message : err
+      );
+      fallbackToFree();
     } finally {
       setLoading(false);
     }
-  };
+  }, [fallbackToFree]);
 
   useEffect(() => {
-    refreshSubscription();
-  }, []);
+    let active = true;
+    const load = async () => {
+      if (!active) return;
+      await refreshSubscription();
+    };
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [refreshSubscription]);
 
   return {
     subscription,

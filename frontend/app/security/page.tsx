@@ -1,325 +1,193 @@
-"use client";
-
-import { useState, useEffect, useRef } from "react";
-import Link from "next/link";
-import Image from "next/image";
-import { motion, AnimatePresence } from "framer-motion";
+import { Shield, KeyRound, Database, Lock, Server, FileCheck2, ArrowRight } from "lucide-react";
 import Navbar from "../components/Navbar";
 import Footer from "../components/Footer";
-import styles from "./page.module.css";
-import {
-  Shield,
-  Key,
-  Trash2,
-  Database,
-  Lock,
-  CheckCircle2,
-  ChevronRight
-} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { PageHeroBlueprint } from "../components/blueprint/PageHeroBlueprint";
+import { ScrollReveal } from "../components/blueprint/ScrollReveal";
+import { ClosingCta } from "../components/landing/ClosingCta";
+import { Button } from "@/components/ui/button";
 
-interface SecurityPillar {
-  id: number;
-  title: string;
-  badge: string;
-  description: string;
-  icon: any;
-  techStack: string[];
-  details: string[];
-}
-
-const securityPillars: SecurityPillar[] = [
+const PILLARS = [
   {
-    id: 1,
-    title: "Supabase JWT Auth",
-    badge: "API Guarding",
-    description: "Every FastAPI route is protected by token signature verification. We validate Supabase-issued JWTs using HS256 encryption against the server-side private secret.",
+    id: "auth",
     icon: Shield,
-    techStack: ["Supabase Auth", "FastAPI Depends", "PyJWT HS256", "Audience Checks"],
+    title: "Supabase JWT authentication",
+    badge: "API security",
+    summary:
+      "Every FastAPI route verifies Supabase-issued Bearer tokens using HS256 signature validation against server-side secrets.",
     details: [
-      "Signature Verification: Every request extracts the Bearer token and decodes it using the SUPABASE_JWT_SECRET.",
-      "Audience Constraint: Checks the audience claim (aud) to equal 'authenticated', blocking foreign token recycling.",
-      "Role Validation: Validates user context UUID and role parameters."
-    ]
+      "Extracts and decodes the Bearer token on every authenticated endpoint.",
+      "Verifies the audience claim (aud) equals 'authenticated' to reject foreign tokens.",
+      "Binds validated user UUID and role claims directly to request context.",
+    ],
   },
   {
-    id: 2,
-    title: "Bring Your Own Key (BYOK)",
-    badge: "Credential Isolation",
-    description: "Provider keys (Gemini, OpenAI, Anthropic) are stored 100% locally on your browser. Keys are never sent to GitDecode servers for persistence.",
-    icon: Key,
-    techStack: ["localStorage", "State Encryption", "TLS Transit", "Browser Storage"],
+    id: "byok",
+    icon: KeyRound,
+    title: "Bring your own key (BYOK)",
+    badge: "Credential isolation",
+    summary:
+      "LLM provider keys (Google Gemini, OpenAI, Anthropic, Groq) remain strictly in your browser and are never persisted on GitDecode servers.",
     details: [
-      "Client-Only Persistence: LLM provider keys remain strictly inside the browser's localStorage.",
-      "Ephemeral Transit: Keys are sent only in dynamic request headers and are instantly deleted from RAM after completion.",
-      "Instant Deletion: Local keys can be wiped from browser storage in one click."
-    ]
+      "Keys live exclusively in browser localStorage on your device.",
+      "Transmitted only over TLS during active requests and discarded from memory immediately after.",
+      "Remove any saved key in a single click from Settings.",
+    ],
   },
   {
-    id: 3,
-    title: "Structured Codebase Storage",
-    badge: "Persistent Indexing",
-    description: "GitDecode clones repositories, parses AST structures, and persists both source file contents and dependency graphs in your tenant-isolated Supabase PostgreSQL database for fast context retrieval during chat and analysis.",
+    id: "storage",
+    icon: Server,
+    title: "Structured codebase storage",
+    badge: "Ingestion",
+    summary:
+      "Repositories are shallow-cloned at depth 1, parsed into symbolic AST graphs, and indexed in tenant-partitioned PostgreSQL for fast retrieval.",
+    details: [
+      "Shallow cloning avoids downloading full historical commit blobs.",
+      "Individual file ingestion sizes are bounded to keep indexing reliable and predictable.",
+      "Parsed dependency graphs remain isolated within your workspace scope.",
+    ],
+  },
+  {
+    id: "rls",
     icon: Database,
-    techStack: ["git clone --depth 1", "Supabase PostgreSQL", "Inngest Workers", "Tenant Isolation"],
+    title: "Tenant database isolation",
+    badge: "Data partitioning",
+    summary:
+      "Every database record is scoped by user ownership with PostgreSQL row-level security and parameterized SQL queries.",
     details: [
-      "Shallow Clone: Repositories are cloned at depth-1 for fast ingestion without full git history.",
-      "Persistent Storage: Parsed source files and dependency graphs are stored in your tenant-partitioned PostgreSQL database for Vectorless RAG context retrieval.",
-      "Size Constraints: Individual file ingestion sizes are capped to prevent buffer overflows and optimize storage."
-    ]
+      "Tables include explicit user_id indexing to enforce strict workspace separation.",
+      "Supabase Row-Level Security blocks cross-tenant reads and writes.",
+      "Parameterized query bindings protect against SQL injection vectors.",
+    ],
   },
   {
-    id: 4,
-    title: "Tenant Database Isolation",
-    badge: "Data Partitioning",
-    description: "Database indexes are partitioned securely. SQL queries strictly validate user ownership, preventing cross-tenant data leaks.",
-    icon: Database,
-    techStack: ["PostgreSQL Constraints", "Supabase RLS", "user_id Joins", "Parameter Binding"],
-    details: [
-      "Multi-Tenant Partitioning: Every database table contains user_id indexes, ensuring tenant separation.",
-      "Supabase Row-Level Security: Enforces database access controls during active sessions.",
-      "Sanitized Parameterization: Avoids SQL injection vectors using parameterized query structures."
-    ]
-  },
-  {
-    id: 5,
-    title: "TLS 1.3 Encryption",
-    badge: "Transit Security",
-    description: "All client-to-backend communication is forced over HTTPS TLS 1.3, safeguarding session tokens and API keys in transit.",
+    id: "transit",
     icon: Lock,
-    techStack: ["TLS 1.3 Protocol", "HTTPS Enforced", "Secure Cookie Headers", "SSL Handshakes"],
+    title: "TLS 1.3 encryption in transit",
+    badge: "Network security",
+    summary:
+      "All client-to-API communication uses HTTPS with modern cipher suites, HSTS enforcement, and secure session cookies.",
     details: [
-      "Man-In-The-Middle Prevention: Strong encryption cipher suites guard session tokens from eavesdroppers.",
-      "HSTS Protection: Strict-Transport-Security headers force client browsers to establish HTTPS pipelines only.",
-      "Cookie Session Security: Auth cookies are tagged with Secure, SameSite=Lax, and HttpOnly attributes."
-    ]
+      "Strict-Transport-Security headers enforce encrypted connections.",
+      "Auth cookies are configured with Secure, SameSite=Lax, and HttpOnly attributes.",
+      "Protects session tokens and ephemeral provider headers during transit.",
+    ],
   },
   {
-    id: 6,
-    title: "Data Privacy & GDPR",
+    id: "privacy",
+    icon: FileCheck2,
+    title: "Data privacy & deletion rights",
     badge: "Compliance",
-    description: "GitDecode enforces strict compliance policies safeguarding code assets. We prioritize local browser isolation and clear tenant data deletion rights.",
-    icon: Shield,
-    techStack: ["GDPR Policy", "CCPA Guidelines", "Local Encryption", "Atomic Erasure"],
+    summary:
+      "Clear tenant deletion flows and zero third-party sharing keep your source code metadata under your control.",
     details: [
-      "GDPR Erasure Right: Deleting a repository or profile triggers atomic SQL drops, purging all nodes from disk.",
-      "Tenant-Isolated Storage: Source files are stored exclusively within your tenant-partitioned database space. No cross-tenant access is possible.",
-      "No Third-Party Access: Dependency structures and parsed metadata outlines are never shared with third parties."
-    ]
-  }
+      "Deleting a repository or account purges associated graph nodes and chat histories.",
+      "Dependency graphs and parsed metadata are never sold or shared externally.",
+      "Local browser keys can be cleared anytime without server intervention.",
+    ],
+  },
 ];
 
 export default function SecurityPage() {
-  const [activePillarId, setActivePillarId] = useState<number>(1);
-  const activePillar = securityPillars.find((p) => p.id === activePillarId) || securityPillars[0];
-
-  // State for the developer speech bubble
-  const [showBubble, setShowBubble] = useState(false);
-  const [bubbleText, setBubbleText] = useState("");
-  const bubbleTimerRef = useRef<NodeJS.Timeout | null>(null);
-
-  useEffect(() => {
-    const handleQuoteEvent = (e: Event) => {
-      const customEvent = e as CustomEvent<{ text: string }>;
-      if (customEvent.detail && customEvent.detail.text) {
-        setBubbleText(customEvent.detail.text);
-        setShowBubble(true);
-
-        if (bubbleTimerRef.current) {
-          clearTimeout(bubbleTimerRef.current);
-        }
-
-        bubbleTimerRef.current = setTimeout(() => {
-          setShowBubble(false);
-        }, 4200);
-      }
-    };
-
-    window.addEventListener("show-snarky-quote", handleQuoteEvent);
-
-    return () => {
-      window.removeEventListener("show-snarky-quote", handleQuoteEvent);
-      if (bubbleTimerRef.current) {
-        clearTimeout(bubbleTimerRef.current);
-      }
-    };
-  }, []);
-
   return (
-    <>
+    <div className="flex min-h-dvh flex-col bg-[var(--bg-surface)]">
       <Navbar />
-      <main className={styles.wrap}>
-        {/* ── IDE HEADER ─────────────────────────────────────────── */}
-        <header className={styles.header}>
-          <div className={styles.logoWrapper}>
-            <Image
-              src="/developer-logo-refined.svg"
-              alt="GitDecode Developer Logo"
-              width={140}
-              height={140}
-              priority
-              className={styles.headerLogo}
-            />
-            {showBubble && (
-              <div className={styles.bubble} role="status" aria-live="polite">
-                {bubbleText}
-              </div>
-            )}
-          </div>
-          <p className={styles.label}>security_architecture</p>
-          <h1 className={styles.title}>Security &amp; Data Privacy</h1>
-          <p className={styles.subtitle}>
-            <span className={styles.comment}># </span>
-            A detailed outline of GitDecode's data protection architecture, tenant isolation policies, and security infrastructure.
-          </p>
-        </header>
+      <main id="main-content" className="flex-1 pt-[var(--navbar-height)]">
+        {/* Emerald Wash Hero with 3D Isometric Keyboard (SECURITY key highlighted) */}
+        <PageHeroBlueprint
+          eyebrow="Trust & Security"
+          eyebrowTone="green"
+          titleLines={["Security built around", "your source code."]}
+          subtitle="GitDecode isolates credentials in your browser, partitions every workspace at the database layer, and enforces strict token verification on every API request."
+          figure="keyboard"
+          activeKeyLabel="SECURITY"
+          figureLabel="SECURITY"
+          edgeFill="#F5F7F6"
+        />
 
-        {/* ── SIDE-BY-SIDE POSTURE VIEW (CARDS & SPEC INFO) ────────── */}
-        <section className={styles.interactiveSection}>
-          <div className={styles.paneGrid}>
-
-            {/* Column 1: Tabs Selector List */}
-            <div className={styles.pillarTabs}>
-              <p className={styles.selectorInstruction}>
-                # Select a security file tab to inspect specifications:
+        {/* Trust Center Body */}
+        <section className="bg-[var(--bg-canvas)] py-16 sm:py-20">
+          <div className="gd-container grid items-start gap-12 lg:grid-cols-[220px_1fr]">
+            {/* Sticky Jump Links */}
+            <aside className="hidden lg:sticky lg:top-[88px] lg:block">
+              <p className="mb-3 text-[12px] font-semibold text-[var(--text-tertiary)]">
+                On this page
               </p>
-              {securityPillars.map((pillar) => {
-                const Icon = pillar.icon;
-                const isActive = pillar.id === activePillarId;
-                return (
-                  <div key={pillar.id} className={styles.pillarAccordionItem}>
-                    <button
-                      onClick={() => setActivePillarId(pillar.id)}
-                      className={`${styles.pillarTabButton} ${isActive ? styles.activePillarTabButton : ""}`}
-                    >
-                      <div className={styles.pillarTabLeft}>
-                        <Icon size={16} className={isActive ? styles.activeIcon : styles.inactiveIcon} />
-                        <span className={styles.pillarTitleLabel}>{pillar.title}</span>
-                      </div>
-                      <div className={styles.pillarTabRight}>
-                        <span className={styles.pillarBadge}>{pillar.badge}</span>
-                        {isActive && <ChevronRight size={14} className={styles.activeChevron} />}
-                      </div>
-                    </button>
+              <nav aria-label="Security sections" className="flex flex-col gap-1">
+                {PILLARS.map((pillar) => (
+                  <a
+                    key={pillar.id}
+                    href={`#${pillar.id}`}
+                    className="rounded-[var(--radius-xs)] px-2.5 py-1.5 text-[13px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                  >
+                    {pillar.title}
+                  </a>
+                ))}
+              </nav>
+            </aside>
 
-                    {/* Inline Accordion Content (Visible only on mobile/tablet when active) */}
-                    {isActive && (
-                      <div className={styles.mobileAccordionContent}>
-                        <div className={styles.detailsCard} style={{ marginTop: 12, border: 'none', padding: '16px 8px' }}>
-                          <p className={styles.detailsDesc}>{pillar.description}</p>
-                          <div className={styles.techPillsRow} style={{ marginBottom: 16 }}>
-                            {pillar.techStack.map((tech) => (
-                              <span key={tech} className={styles.techPill}>{tech}</span>
-                            ))}
-                          </div>
-                          <h3 className={styles.specsTitle}>Security Specifications</h3>
-                          <ul className={styles.specsList}>
-                            {pillar.details.map((detail, index) => {
-                              const [title, desc] = detail.split(": ");
-                              return (
-                                <li key={index} className={styles.specsListItem}>
-                                  <CheckCircle2 size={14} className={styles.checkIcon} />
-                                  <div>
-                                    <strong className={styles.specItemTitle}>{title}</strong>
-                                    <span className={styles.specItemDesc}>: {desc}</span>
-                                  </div>
-                                </li>
-                              );
-                            })}
-                          </ul>
-                        </div>
+            {/* Pillars */}
+            <div className="flex flex-col gap-5">
+              {PILLARS.map((pillar, idx) => {
+                const Icon = pillar.icon;
+                return (
+                  <ScrollReveal
+                    as="article"
+                    key={pillar.id}
+                    delay={Math.min(idx * 0.045, 0.16)}
+                    className="rounded-none border border-dashed border-[rgba(6,35,20,0.22)] bg-[var(--bg-surface)] p-6 transition-colors duration-[180ms] hover:border-[#118D4F] hover:bg-[#FAFDFB] sm:p-7"
+                  >
+                    <div id={pillar.id}>
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <span className="flex size-9 shrink-0 items-center justify-center rounded-[var(--radius-sm)] border border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent)]">
+                          <Icon className="size-4.5" aria-hidden="true" />
+                        </span>
+                        <h2 className="text-[18px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
+                          {pillar.title}
+                        </h2>
                       </div>
-                    )}
-                  </div>
+                      <Badge variant="secondary">{pillar.badge}</Badge>
+                    </div>
+                    <p className="mt-4 max-w-[68ch] text-[15px] leading-[1.65] text-[var(--text-secondary)]">
+                      {pillar.summary}
+                    </p>
+                    <ul className="mt-4 flex flex-col gap-2 border-t border-[var(--border-subtle)] pt-4 text-[14px] text-[var(--text-secondary)]">
+                      {pillar.details.map((detail) => (
+                        <li key={detail} className="flex items-start gap-2.5">
+                          <span
+                            aria-hidden="true"
+                            className="mt-2 size-1.5 shrink-0 rounded-full bg-[var(--accent)]"
+                          />
+                          <span>{detail}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    </div>
+                  </ScrollReveal>
                 );
               })}
-            </div>
 
-            {/* Column 2: Dynamic Specifications Card (Visible on desktop side-by-side) */}
-            <div className={styles.detailsWrapper}>
-              <AnimatePresence mode="wait">
-                <motion.div
-                  key={activePillarId}
-                  initial={{ opacity: 0, y: 15 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -15 }}
-                  transition={{ duration: 0.25 }}
-                >
-                  <div className={styles.detailsCard}>
-                    <div className={styles.detailsCardHeader}>
-                      <h2 className={styles.detailsTitle}>{activePillar.title}</h2>
-                      <p className={styles.detailsDesc}>{activePillar.description}</p>
-
-                      <div className={styles.techPillsRow}>
-                        {activePillar.techStack.map((tech) => (
-                          <span key={tech} className={styles.techPill}>{tech}</span>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className={styles.specsContainer}>
-                      <h3 className={styles.specsTitle}>Security Specifications</h3>
-                      <ul className={styles.specsList}>
-                        {activePillar.details.map((detail, index) => {
-                          const [title, desc] = detail.split(": ");
-                          return (
-                            <li key={index} className={styles.specsListItem}>
-                              <CheckCircle2 size={14} className={styles.checkIcon} />
-                              <div>
-                                <strong className={styles.specItemTitle}>{title}</strong>
-                                <span className={styles.specItemDesc}>: {desc}</span>
-                              </div>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    </div>
-                  </div>
-                </motion.div>
-              </AnimatePresence>
-            </div>
-
-          </div>
-        </section>
-
-        {/* ── SECURITY FAQ SECTION ────────────────────────────────── */}
-        <section className={styles.faqSection}>
-          <div className={styles.faqHeader}>
-            <p className={styles.label}>common_queries</p>
-            <h2 className={styles.faqMainTitle}>Security & Privacy FAQ</h2>
-          </div>
-
-          <div className={styles.faqGrid}>
-            <div className={styles.faqCard}>
-              <h3 className={styles.faqQuestion}>Do you store my GitHub password or tokens?</h3>
-              <p className={styles.faqAnswer}>
-                No. GitDecode uses standard OAuth2 secure checkouts to fetch files. Your credentials are processed transiently in temporary memory or securely managed by GitHub during authentication.
-              </p>
-            </div>
-
-            <div className={styles.faqCard}>
-              <h3 className={styles.faqQuestion}>Is my codebase content cached or stored?</h3>
-              <p className={styles.faqAnswer}>
-                Yes. Source file contents, dependency graphs, and structural metadata are stored in your tenant-isolated Supabase PostgreSQL database. This enables Vectorless RAG context retrieval, code Q&amp;A with exact citations, and blast radius analysis. All stored data is scoped exclusively to your authenticated account and can be fully deleted by removing the repository.
-              </p>
-            </div>
-
-            <div className={styles.faqCard}>
-              <h3 className={styles.faqQuestion}>Can other users see my parsed repositories?</h3>
-              <p className={styles.faqAnswer}>
-                No. PostgreSQL row-level checks and secure tenant validation parameters enforce complete workspace isolation. Users can only query repositories associated directly with their unique Supabase authenticated account sub UUID.
-              </p>
-            </div>
-
-            <div className={styles.faqCard}>
-              <h3 className={styles.faqQuestion}>What happens when I delete a repository?</h3>
-              <p className={styles.faqAnswer}>
-                Deleting a repository triggers an immediate purge. All DB files metadata, graph linkages, and cached diagrams are deleted in an atomic transaction from our active tables.
-              </p>
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-4 rounded-[var(--radius-lg)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-6 py-5">
+                <div>
+                  <h3 className="text-[15px] font-semibold text-[var(--text-primary)]">
+                    Questions about security or data handling?
+                  </h3>
+                  <p className="mt-0.5 text-[14px] text-[var(--text-secondary)]">
+                    Reach our team directly for enterprise reviews or vulnerability reports.
+                  </p>
+                </div>
+                <Button variant="outline" render={<a href="mailto:gitdecode.support@gmail.com" />}>
+                  Contact security
+                  <ArrowRight className="size-4" aria-hidden="true" />
+                </Button>
+              </div>
             </div>
           </div>
         </section>
+        <ClosingCta />
       </main>
       <Footer />
-    </>
+    </div>
   );
 }

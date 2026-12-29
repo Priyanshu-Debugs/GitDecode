@@ -1,280 +1,206 @@
 "use client";
 
 import { useState, useId } from "react";
+import { CheckCircle2, Loader2 } from "lucide-react";
 import { submitFeedback } from "@/app/lib/api";
 import { validateEmail } from "@/app/lib/emailValidation";
-import styles from "./FeedbackSection.module.css";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 
 export default function FeedbackSection() {
-  const nameInputId = useId();
-  const emailInputId = useId();
-  const messageInputId = useId();
+  const nameId = useId();
+  const emailId = useId();
+  const messageId = useId();
+  const nameErrId = useId();
+  const emailErrId = useId();
+  const messageErrId = useId();
 
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [message, setMessage] = useState("");
 
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{
+    name?: string;
+    email?: string;
+    message?: string;
+  }>({});
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Real-time email validation status
-  const emailValidation = email.trim() ? validateEmail(email) : null;
-
-  const validateForm = (): boolean => {
-    setErrorMsg(null);
-
+  const validate = () => {
+    const errors: typeof fieldErrors = {};
     const trimmedName = name.trim();
-    if (!trimmedName) {
-      setErrorMsg("User name is required.");
-      return false;
-    }
     if (trimmedName.length < 2) {
-      setErrorMsg("User name must be at least 2 characters long.");
-      return false;
+      errors.name = "Enter your name (at least 2 characters).";
     }
-
-    const trimmedEmail = email.trim();
-    const evalResult = validateEmail(trimmedEmail);
+    const evalResult = validateEmail(email.trim());
     if (!evalResult.isValid) {
-      setErrorMsg(evalResult.message || "Please enter a valid Email ID.");
-      return false;
+      errors.email = evalResult.message || "Enter a valid email address.";
     }
-
-    const trimmedMessage = message.trim();
-    if (!trimmedMessage) {
-      setErrorMsg("Message cannot be empty.");
-      return false;
+    if (message.trim().length < 5) {
+      errors.message = "Write at least 5 characters so we can act on your feedback.";
     }
-    if (trimmedMessage.length < 5) {
-      setErrorMsg("Message must be at least 5 characters long.");
-      return false;
-    }
-
-    return true;
+    setFieldErrors(errors);
+    return Object.keys(errors).length === 0;
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSubmitError(null);
     setSuccessMsg(null);
-
-    if (!validateForm()) {
-      return;
-    }
+    if (!validate()) return;
 
     setIsSubmitting(true);
-    setErrorMsg(null);
-
     try {
       const res = await submitFeedback({
         name: name.trim(),
         email: email.trim(),
         message: message.trim(),
       });
-
-      setSuccessMsg(res.message || "Feedback submitted successfully!");
+      setSuccessMsg(res.message || "Thank you—your feedback has been sent.");
       setName("");
       setEmail("");
       setMessage("");
-    } catch (err: any) {
-      setErrorMsg(err.message || "Failed to submit feedback. Please try again.");
+      setFieldErrors({});
+    } catch (err) {
+      setSubmitError(
+        err instanceof Error
+          ? err.message
+          : "Could not submit your feedback. Please try again."
+      );
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  return (
-    <section className={styles.section} id="feedback">
-      <div className={styles.wrap}>
-        <p className={styles.label}>feedback</p>
-        <h2 className={styles.sectionTitle}>
-          Help us refine GitDecode.
+  if (successMsg) {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        className="mx-auto max-w-[560px] rounded-[var(--radius-lg)] border border-[var(--border-default)] bg-[var(--bg-surface)] p-8 text-center shadow-[var(--shadow-sm)]"
+      >
+        <span className="mx-auto flex size-11 items-center justify-center rounded-full bg-[var(--status-success-bg)] text-[var(--status-success)]">
+          <CheckCircle2 className="size-5" aria-hidden="true" />
+        </span>
+        <h2 className="mt-4 text-[20px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
+          Feedback received
         </h2>
-        <p className={styles.sectionSub}>
-          <span className={styles.comment}>// </span>
-          Submit your questions, feature requests, or developer feedback. All submissions are processed directly by our team.
+        <p className="mt-2 text-[14px] leading-[1.6] text-[var(--text-secondary)]">
+          {successMsg}
         </p>
+        <Button
+          variant="outline"
+          className="mt-6"
+          onClick={() => setSuccessMsg(null)}
+        >
+          Send another message
+        </Button>
+      </div>
+    );
+  }
 
-        {/* IDE Editor Window Frame */}
-        <div className={styles.panel}>
-          {/* Top Window Bar */}
-          <div className={styles.panelBar}>
-            <div className={styles.panelTitleGroup}>
-              <span className={styles.dotRed} />
-              <span className={styles.dotYellow} />
-              <span className={styles.dotGreen} />
-              <span className={styles.fileName}>feedback.go</span>
-            </div>
-            <div className={styles.panelRightTags}>
-              <span className={styles.methodBadge}>POST</span>
-              <span className={styles.panelMeta}>package main</span>
-            </div>
-          </div>
-
-          {/* Code Signature Header */}
-          <div className={styles.codeHeaderGutter}>
-            <span className={styles.lineNum}>01</span>
-            <code className={styles.codeLine}>
-              <span className={styles.keyword}>func</span>{" "}
-              <span className={styles.funcName}>SendFeedback</span>
-              <span className={styles.codeDim}>(name, email, message string) error &#123;</span>
-            </code>
-          </div>
-
-          {/* Form Content */}
-          <form onSubmit={handleSubmit} className={styles.formContent}>
-            {/* Field 1: User Name */}
-            <div className={styles.fieldRow}>
-              <span className={styles.lineNum}>02</span>
-              <div className={styles.fieldBody}>
-                <label htmlFor={nameInputId} className={styles.fieldLabel}>
-                  <span className={styles.codeAmber}>var</span> userName{" "}
-                  <span className={styles.codeDim}>string =</span>
-                </label>
-                <div className={styles.inputWrap}>
-                  <span className={styles.promptPrefix}>$</span>
-                  <input
-                    id={nameInputId}
-                    type="text"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="Enter your name"
-                    className={styles.textInput}
-                    disabled={isSubmitting}
-                    aria-label="User Name"
-                    maxLength={100}
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Field 2: Email ID */}
-            <div className={styles.fieldRow}>
-              <span className={styles.lineNum}>03</span>
-              <div className={styles.fieldBody}>
-                <label htmlFor={emailInputId} className={styles.fieldLabel}>
-                  <span className={styles.codeAmber}>var</span> emailId{" "}
-                  <span className={styles.codeDim}>string =</span>
-                </label>
-                <div className={styles.inputWrap}>
-                  <span className={styles.promptPrefix}>$</span>
-                  <input
-                    id={emailInputId}
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="name@example.com"
-                    className={styles.textInput}
-                    disabled={isSubmitting}
-                    aria-label="Email ID"
-                  />
-                </div>
-
-                {/* Real-time Email Format Status Badge */}
-                {emailValidation && (
-                  <div className={styles.emailStatusRow}>
-                    {emailValidation.isValid ? (
-                      <span className={styles.emailValidBadge}>
-                        <span className={styles.badgeCheck}>✓</span> Valid email format
-                      </span>
-                    ) : (
-                      <span className={styles.emailInvalidBadge}>
-                        <span className={styles.badgeWarn}>!</span> {emailValidation.message}
-                      </span>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Field 3: Message */}
-            <div className={styles.fieldRow}>
-              <span className={styles.lineNum}>04</span>
-              <div className={styles.fieldBody}>
-                <div className={styles.labelWithCounter}>
-                  <label htmlFor={messageInputId} className={styles.fieldLabel}>
-                    <span className={styles.codeAmber}>var</span> message{" "}
-                    <span className={styles.codeDim}>string =</span>
-                  </label>
-                  <span className={styles.charCounter}>
-                    {message.length} / 2000 chars
-                  </span>
-                </div>
-                <div className={styles.inputWrap}>
-                  <textarea
-                    id={messageInputId}
-                    value={message}
-                    onChange={(e) => setMessage(e.target.value)}
-                    placeholder="Write your feedback, bug reports, or feature ideas here..."
-                    className={styles.textAreaInput}
-                    rows={4}
-                    disabled={isSubmitting}
-                    aria-label="Message"
-                    maxLength={2000}
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Error Alert Badge */}
-            {errorMsg && (
-              <div className={styles.fieldRow}>
-                <span className={styles.lineNum}>05</span>
-                <div className={styles.fieldBody}>
-                  <div className={styles.errorBadge} role="alert">
-                    <span className={styles.errorIcon}>!</span>
-                    <span>{errorMsg}</span>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Success Alert Badge */}
-            {successMsg && (
-              <div className={styles.fieldRow}>
-                <span className={styles.lineNum}>05</span>
-                <div className={styles.fieldBody}>
-                  <div className={styles.successBadge} role="status">
-                    <span className={styles.successIcon}>✓</span>
-                    <span>{successMsg}</span>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Footer / Submit */}
-            <div className={styles.fieldRow}>
-              <span className={styles.lineNum}>06</span>
-              <div className={styles.fieldBody}>
-                <div className={styles.formFooter}>
-                  <p className={styles.destNote}>
-                    <span className={styles.comment}>// </span>
-                    Sends to <span className={styles.codeAmber}>gitdecode.support@gmail.com</span>
-                  </p>
-                  <button
-                    type="submit"
-                    className={styles.submitBtn}
-                    disabled={isSubmitting}
-                  >
-                    {isSubmitting ? (
-                      <>
-                        <span className={styles.spinner} /> Sending...
-                      </>
-                    ) : (
-                      <>go run feedback.go →</>
-                    )}
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div className={styles.codeFooterGutter}>
-              <span className={styles.lineNum}>07</span>
-              <code className={styles.codeDim}>&#125;</code>
-            </div>
-          </form>
+  return (
+    <form
+      onSubmit={handleSubmit}
+      noValidate
+      className="mx-auto flex max-w-[560px] flex-col gap-5 rounded-[var(--radius-lg)] border border-[var(--border-default)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-sm)] sm:p-8"
+    >
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor={nameId} className="text-[13px] font-medium text-[var(--text-primary)]">
+          Name
+        </label>
+        <Input
+          id={nameId}
+          name="name"
+          autoComplete="name"
+          value={name}
+          onChange={(e) => {
+            setName(e.target.value);
+            if (fieldErrors.name) setFieldErrors((p) => ({ ...p, name: undefined }));
+          }}
+          placeholder="Alex Rivera"
+          aria-invalid={Boolean(fieldErrors.name)}
+          aria-describedby={fieldErrors.name ? nameErrId : undefined}
+        />
+        <div className="min-h-[16px]" aria-live="polite">
+          {fieldErrors.name && (
+            <p id={nameErrId} className="text-[12px] text-[var(--status-danger)]">
+              {fieldErrors.name}
+            </p>
+          )}
         </div>
       </div>
-    </section>
+
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor={emailId} className="text-[13px] font-medium text-[var(--text-primary)]">
+          Email
+        </label>
+        <Input
+          id={emailId}
+          name="email"
+          type="email"
+          autoComplete="email"
+          spellCheck={false}
+          value={email}
+          onChange={(e) => {
+            setEmail(e.target.value);
+            if (fieldErrors.email) setFieldErrors((p) => ({ ...p, email: undefined }));
+          }}
+          placeholder="alex@company.com"
+          aria-invalid={Boolean(fieldErrors.email)}
+          aria-describedby={fieldErrors.email ? emailErrId : undefined}
+        />
+        <div className="min-h-[16px]" aria-live="polite">
+          {fieldErrors.email && (
+            <p id={emailErrId} className="text-[12px] text-[var(--status-danger)]">
+              {fieldErrors.email}
+            </p>
+          )}
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor={messageId} className="text-[13px] font-medium text-[var(--text-primary)]">
+          Message
+        </label>
+        <Textarea
+          id={messageId}
+          name="message"
+          rows={5}
+          value={message}
+          onChange={(e) => {
+            setMessage(e.target.value);
+            if (fieldErrors.message) setFieldErrors((p) => ({ ...p, message: undefined }));
+          }}
+          placeholder="Share a feature request, bug report, or workflow improvement…"
+          aria-invalid={Boolean(fieldErrors.message)}
+          aria-describedby={fieldErrors.message ? messageErrId : undefined}
+        />
+        <div className="min-h-[16px]" aria-live="polite">
+          {fieldErrors.message && (
+            <p id={messageErrId} className="text-[12px] text-[var(--status-danger)]">
+              {fieldErrors.message}
+            </p>
+          )}
+        </div>
+      </div>
+
+      {submitError && (
+        <div
+          role="alert"
+          className="rounded-[var(--radius-sm)] border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-[13px] text-[var(--status-danger)]"
+        >
+          {submitError}
+        </div>
+      )}
+
+      <Button type="submit" size="lg" disabled={isSubmitting} className="w-full">
+        {isSubmitting && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
+        {isSubmitting ? "Sending…" : "Send feedback"}
+      </Button>
+    </form>
   );
 }

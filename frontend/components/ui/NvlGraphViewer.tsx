@@ -157,29 +157,33 @@ export default function NvlGraphViewer({
       n.label.toLowerCase().includes(searchQuery.toLowerCase())
     );
 
-    if (matchedNode) {
-      nvlRef.current.zoomToNodes([matchedNode.id]);
+    if (matchedNode && typeof nvlRef.current.fit === "function") {
+      try {
+        nvlRef.current.fit([matchedNode.id]);
+      } catch {
+        // Ignore if NVL canvas isn't ready yet
+      }
     }
   }, [searchQuery, nodes]);
 
-  // Color mapping config (Premium solid colors)
+  // Color mapping config (Light-mode high-contrast architectural palette)
   const colors = {
-    file: "#0284c7",       // Premium Sky Blue
-    class: "#7c3aed",      // Deep Violet
-    function: "#d97706",   // Warm Amber
-    method: "#d97706",     // Warm Amber (alias for function)
-    route: "#059669",      // Solid Emerald Green
-    default: "#4b5563",    // Neutral Gray
-    highlight: "#ef4444",  // Alert/Blast Red
-    blastAffected: "#f87171", // Soft Red
+    file: "#0369A1",       // Slate Blue
+    class: "#0F7A4D",      // Architectural Emerald
+    function: "#B45309",   // Deep Amber
+    method: "#B45309",     // Deep Amber
+    route: "#334155",      // Deep Slate
+    default: "#64748B",    // Neutral Slate
+    highlight: "#B92E22",  // Danger Red
+    blastAffected: "#DC2626",
   };
 
   const edgeColors = {
-    IMPORTS: "#38bdf8",     // Sleek slate-blue for imports
-    CALLS: "#f59e0b",       // Warm gold for function calls
-    HAS_METHOD: "#a78bfa",  // Indigo/Purple for methods
-    CONTAINS: "#64748b",    // Medium Gray for folders/files containment
-    default: "#475569",
+    IMPORTS: "#0284C7",
+    CALLS: "#D97706",
+    HAS_METHOD: "#0F7A4D",
+    CONTAINS: "#94A3B8",
+    default: "#94A3B8",
   };
 
   const getCleanLabel = (label: string, type: string) => {
@@ -268,18 +272,18 @@ export default function NvlGraphViewer({
       const initialX = Math.cos(angle) * radius;
       const initialY = Math.sin(angle) * radius;
 
-      // Glow outline for selection
-      let strokeColor = "rgba(0,0,0,0.5)";
+      // High-contrast outline for selection and search highlights on light canvas
+      let strokeColor = "rgba(15, 23, 32, 0.18)";
       let strokeWidth = 1;
 
       if (isSelected) {
-        strokeColor = "#ffffff"; // elegant white border glow
-        strokeWidth = 4;
+        strokeColor = "#0F1720";
+        strokeWidth = 3;
       } else if (isSearchMatch) {
-        strokeColor = "#38bdf8"; // search highlight cyan
+        strokeColor = "#0369A1";
         strokeWidth = 3;
       } else if (isBlastTarget) {
-        strokeColor = "#ef4444"; // blast center red border
+        strokeColor = "#B92E22";
         strokeWidth = 4;
       }
 
@@ -335,8 +339,10 @@ export default function NvlGraphViewer({
   }, []);
 
   const handleFit = useCallback(() => {
-    nvlRef.current?.fit();
-  }, []);
+    if (typeof nvlRef.current?.fit === "function") {
+      nvlRef.current.fit(nodes.map((n) => n.id));
+    }
+  }, [nodes]);
 
   const lastNodeClickTime = useRef<number>(0);
 
@@ -541,7 +547,7 @@ export default function NvlGraphViewer({
                 right: 8,
                 background: "none",
                 border: "none",
-                color: "rgba(255, 255, 255, 0.4)",
+                color: "var(--text-tertiary)",
                 cursor: "pointer",
                 display: "flex",
                 alignItems: "center",
@@ -554,7 +560,7 @@ export default function NvlGraphViewer({
       </div>
 
       {/* ── NVL Canvas Container ── */}
-      <div className={styles.canvasContainer}>
+      <div className={`${styles.canvasContainer} nvl-light-scope`}>
         {graphElements.nvlNodes.length > 0 ? (
           <InteractiveNvlWrapper
             ref={nvlRef}
@@ -571,7 +577,7 @@ export default function NvlGraphViewer({
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
-              color: "var(--color-text-tertiary)",
+              color: "var(--text-tertiary)",
               fontSize: "0.8125rem",
               fontFamily: "var(--font-mono)",
             }}
@@ -618,7 +624,7 @@ export default function NvlGraphViewer({
             <>
               <div className={styles.propertyGroup}>
                 <span className={styles.propertyName}>Name</span>
-                <span className={styles.propertyValue} style={{ fontWeight: 600, color: "#fff" }}>
+                <span className={styles.propertyValue} style={{ fontWeight: 600 }}>
                   {selectedNode.label}
                 </span>
               </div>
@@ -627,10 +633,9 @@ export default function NvlGraphViewer({
                 <span
                   className={styles.propertyValue}
                   style={{
-                    color: colors[(selectedNode.type || "file").toLowerCase() as keyof typeof colors] || "#fff",
-                    textTransform: "uppercase",
-                    fontSize: "0.75rem",
-                    fontWeight: "bold",
+                    color: colors[(selectedNode.type || "file").toLowerCase() as keyof typeof colors] || "var(--text-primary)",
+                    fontSize: "12px",
+                    fontWeight: 600,
                   }}
                 >
                   {selectedNode.type || "File"}
@@ -675,13 +680,13 @@ export default function NvlGraphViewer({
                   <span className={styles.propertyName}>Contained Symbols ({selectedNode.symbols.length})</span>
                   <div className={styles.propertyValue} style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '6px' }}>
                     {selectedNode.symbols.slice(0, 8).map((sym: any, idx: number) => (
-                      <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.75rem', background: 'rgba(255,255,255,0.05)', padding: '6px 10px', borderRadius: '4px', border: '1px solid rgba(255,255,255,0.05)' }}>
+                      <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px', background: 'var(--bg-canvas)', padding: '6px 10px', borderRadius: '6px', border: '1px solid var(--border-subtle)' }}>
                         <span style={{ color: sym.type === 'class' ? colors.class : colors.function, fontWeight: 500, fontFamily: 'var(--font-mono)' }}>{sym.name}</span>
-                        <span style={{ color: 'var(--color-dim)', fontSize: '0.65rem', textTransform: 'uppercase' }}>{sym.type}</span>
+                        <span style={{ color: 'var(--text-tertiary)', fontSize: '11px' }}>{sym.type}</span>
                       </div>
                     ))}
                     {selectedNode.symbols.length > 8 && (
-                      <div style={{ fontSize: '0.7rem', color: 'var(--color-dim)', textAlign: 'center', marginTop: '4px', fontStyle: 'italic' }}>
+                      <div style={{ fontSize: '0.7rem', color: 'var(--text-tertiary)', textAlign: 'center', marginTop: '4px', fontStyle: 'italic' }}>
                         + {selectedNode.symbols.length - 8} more...
                       </div>
                     )}
@@ -699,14 +704,14 @@ export default function NvlGraphViewer({
                   <>
                     <div className={styles.propertyGroup}>
                       <span className={styles.propertyName}>Incoming Dependencies</span>
-                      <span className={styles.propertyValue} style={{ color: "#38bdf8", fontWeight: 500, marginBottom: "4px" }}>
+                      <span className={styles.propertyValue} style={{ color: "#0369A1", fontWeight: 500, marginBottom: "4px" }}>
                         {incoming.length} {incoming.length === 1 ? "node" : "nodes"} depend on this
                       </span>
                       {incomingNodes.length > 0 && (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', maxHeight: '120px', overflowY: 'auto' }}>
                           {incomingNodes.map((n, idx) => (
-                            <div key={idx} style={{ fontSize: '0.7rem', padding: '4px 6px', background: 'rgba(56, 189, 248, 0.1)', borderRadius: '4px', color: '#e2e8f0', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                              <div style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#38bdf8' }} />
+                            <div key={idx} style={{ fontSize: '12px', padding: '4px 8px', background: '#EFF6FF', border: '1px solid #BFDBFE', borderRadius: '6px', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                              <div style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#0369A1', flexShrink: 0 }} />
                               {n.label}
                             </div>
                           ))}
@@ -715,14 +720,14 @@ export default function NvlGraphViewer({
                     </div>
                     <div className={styles.propertyGroup}>
                       <span className={styles.propertyName}>Outgoing Dependencies</span>
-                      <span className={styles.propertyValue} style={{ color: "#f59e0b", fontWeight: 500, marginBottom: "4px" }}>
+                      <span className={styles.propertyValue} style={{ color: "#B45309", fontWeight: 500, marginBottom: "4px" }}>
                         Depends on {outgoing.length} {outgoing.length === 1 ? "node" : "nodes"}
                       </span>
                       {outgoingNodes.length > 0 && (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', maxHeight: '120px', overflowY: 'auto' }}>
                           {outgoingNodes.map((n, idx) => (
-                            <div key={idx} style={{ fontSize: '0.7rem', padding: '4px 6px', background: 'rgba(245, 158, 11, 0.1)', borderRadius: '4px', color: '#e2e8f0', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                              <div style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#f59e0b' }} />
+                            <div key={idx} style={{ fontSize: '12px', padding: '4px 8px', background: '#FFFBEB', border: '1px solid #FDE68A', borderRadius: '6px', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                              <div style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#B45309', flexShrink: 0 }} />
                               {n.label}
                             </div>
                           ))}
@@ -742,7 +747,7 @@ export default function NvlGraphViewer({
                 <span
                   className={styles.propertyValue}
                   style={{
-                    color: edgeColors[(selectedEdge.type || "default") as keyof typeof edgeColors] || "#fff",
+                    color: edgeColors[(selectedEdge.type || "default") as keyof typeof edgeColors] || "#334155",
                     textTransform: "uppercase",
                     fontSize: "0.75rem",
                     fontWeight: "bold",
@@ -764,7 +769,7 @@ export default function NvlGraphViewer({
         </div>
       </div>
 
-      {/* ── Context Menu (Sleek Dark Theme) ── */}
+      {/* ── Context Menu ── */}
       {contextMenu && (
         <div
           className={styles.contextMenu}
