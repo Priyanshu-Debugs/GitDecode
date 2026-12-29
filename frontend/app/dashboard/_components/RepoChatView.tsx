@@ -6,13 +6,12 @@ import {
   Check,
   ThumbsUp,
   ThumbsDown,
-  Trash2,
   FileCode2,
   ArrowUpRight,
   Loader2,
 } from "lucide-react";
 import type { ChatMessage } from "@/app/lib/api";
-import { ChatMarkdown } from "@/components/ui/ChatMarkdown";
+import { ChatMarkdown, parseThinkBlocks } from "@/components/ui/ChatMarkdown";
 import {
   ChainOfThought,
   ChainOfThoughtHeader,
@@ -22,16 +21,7 @@ import {
 import ChatInput from "@/app/components/ChatInput";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-  AlertDialog,
-  AlertDialogClose,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import { Button } from "@/components/ui/button";
+import { CornerBrackets } from "@/app/components/blueprint/BlueprintPrimitives";
 
 const STARTER_PROMPTS = [
   "Summarize the high-level architecture of this repository",
@@ -48,7 +38,6 @@ interface RepoChatViewProps {
   sending: boolean;
   onSend: (query: string) => void;
   onFeedback: (msgId: string, type: "up" | "down") => void;
-  onDeleteMessage: (msgId: string) => void;
   onOpenFile: (filePath: string) => void;
   feedbackState: Record<string, string>;
   fileViewerOpen: boolean;
@@ -66,7 +55,6 @@ export function RepoChatView({
   sending,
   onSend,
   onFeedback,
-  onDeleteMessage,
   onOpenFile,
   feedbackState,
   fileViewerOpen,
@@ -76,7 +64,6 @@ export function RepoChatView({
   fileLoading,
 }: RepoChatViewProps) {
   const [copiedIds, setCopiedIds] = useState<Set<string>>(new Set());
-  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const nearBottomRef = useRef(true);
 
@@ -123,26 +110,33 @@ export function RepoChatView({
               </div>
             </div>
           ) : messages.length === 0 ? (
-            <div className="flex flex-col items-center py-14 text-center">
-              <h2 className="text-[22px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-                Ask anything about{" "}
-                <span className="font-mono text-[20px]" translate="no">
-                  {repoName}
-                </span>
-              </h2>
-              <p className="mt-2 max-w-[460px] text-[14px] leading-relaxed text-[var(--text-secondary)]">
-                Responses traverse the indexed AST dependency graph and cite
-                exact source files.
-              </p>
-              <div className="mt-8 grid w-full max-w-[600px] gap-2.5 sm:grid-cols-2">
+            <div className="flex flex-col items-center py-12 text-center">
+              <div className="relative flex w-full max-w-[620px] flex-col items-center rounded-[var(--radius-md)] border border-dashed border-[var(--border-default)] bg-[var(--bg-canvas)] px-6 py-10">
+                <CornerBrackets size={10} stroke={1.25} color="#118D4F" />
+                <h2 className="text-[22px] font-semibold tracking-[-0.025em] text-[var(--text-primary)]">
+                  Ask anything about{" "}
+                  <span className="font-mono text-[20px]" translate="no">
+                    {repoName}
+                  </span>
+                </h2>
+                <p className="mt-2 max-w-[460px] text-[14px] leading-relaxed text-[var(--text-secondary)]">
+                  Responses traverse the indexed AST dependency graph and cite
+                  exact source files.
+                </p>
+              </div>
+              <div className="mt-5 grid w-full max-w-[620px] gap-2.5 sm:grid-cols-2">
                 {STARTER_PROMPTS.map((prompt) => (
                   <button
                     key={prompt}
                     type="button"
                     onClick={() => onSend(prompt)}
-                    className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-3 text-left text-[13px] font-medium leading-snug text-[var(--text-primary)] transition-[border-color,background-color] duration-[var(--dur-micro)] hover:border-[var(--accent-border)] hover:bg-[var(--accent-subtle)]/60"
+                    className="group relative flex items-start justify-between gap-2 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 text-left text-[13px] font-medium leading-snug text-[var(--text-primary)] shadow-[var(--shadow-xs)] transition-[border-color,background-color] duration-[var(--dur-micro)] hover:border-[var(--accent)]/55 hover:bg-[var(--accent-subtle)]/40"
                   >
-                    {prompt}
+                    <span>{prompt}</span>
+                    <ArrowUpRight
+                      className="mt-0.5 size-3.5 shrink-0 text-[var(--text-tertiary)] transition-transform duration-[var(--dur-micro)] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[var(--accent)]"
+                      aria-hidden="true"
+                    />
                   </button>
                 ))}
               </div>
@@ -156,41 +150,67 @@ export function RepoChatView({
               if (isUser) {
                 return (
                   <div key={msg.message_id} className="flex justify-end">
-                    <div className="max-w-[82%] rounded-[var(--radius-md)] bg-[var(--bg-subtle)] px-4 py-2.5 text-[14px] leading-[1.6] text-[var(--text-primary)]">
+                    <div className="max-w-[82%] rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-2.5 text-[14px] leading-[1.6] text-[var(--text-primary)]">
                       {msg.content}
                     </div>
                   </div>
                 );
               }
 
+              const parsed = parseThinkBlocks(msg.content || "");
+              const displayContent = parsed.content;
+              const inlineSteps = parsed.thoughts.flatMap((block) => {
+                const lines = block
+                  .split(/\r?\n/)
+                  .map((l) => l.trim())
+                  .filter(Boolean);
+                if (lines.length > 1) {
+                  return lines.map((l) => l.replace(/^[-*]\s+/, ""));
+                }
+                if (block.startsWith("- ")) {
+                  return block
+                    .split(/\s+-\s+/)
+                    .map((s) => s.replace(/^-\s+/, "").trim())
+                    .filter(Boolean);
+                }
+                return [block];
+              });
+              const allThoughts = [...(msg.thinking || []), ...inlineSteps];
+
               return (
                 <article
                   key={msg.message_id}
                   className="group flex flex-col gap-3 border-b border-[var(--border-subtle)] pb-6 last:border-b-0"
                 >
-                  {msg.thinking && msg.thinking.length > 0 && (
+                  {allThoughts.length > 0 && (
                     <ChainOfThought defaultOpen={false}>
                       <ChainOfThoughtHeader className="text-[12px] text-[var(--text-tertiary)]">
-                        Reasoning trace ({msg.thinking.length} steps)
+                        {parsed.isThinking
+                          ? `Thinking… (${allThoughts.length} ${allThoughts.length === 1 ? "step" : "steps"})`
+                          : `Reasoning trace (${allThoughts.length} ${allThoughts.length === 1 ? "step" : "steps"})`}
                       </ChainOfThoughtHeader>
                       <ChainOfThoughtContent>
-                        {msg.thinking.map((step, idx) => (
+                        {allThoughts.map((step, idx) => (
                           <ChainOfThoughtStep
                             key={`${idx}-${step.slice(0, 12)}`}
                             label={step}
-                            status="complete"
+                            status={
+                              parsed.isThinking && idx === allThoughts.length - 1
+                                ? "active"
+                                : "complete"
+                            }
                           />
                         ))}
                       </ChainOfThoughtContent>
                     </ChainOfThought>
                   )}
 
-                  {msg.content ? (
-                    <ChatMarkdown content={msg.content} />
+                  {displayContent ? (
+                    <ChatMarkdown content={displayContent} />
                   ) : (
                     <div className="inline-flex items-center gap-2 text-[13px] text-[var(--text-tertiary)]">
                       <Loader2 className="size-3.5 animate-spin text-[var(--accent)]" aria-hidden="true" />
-                      Traversing AST graph…
+                      {parsed.isThinking ? "Thinking…" : "Traversing AST graph…"}
                     </div>
                   )}
 
@@ -220,11 +240,11 @@ export function RepoChatView({
                   )}
 
                   {/* Message Actions */}
-                  {msg.content && (
+                  {displayContent && (
                     <div className="flex items-center gap-1 pt-1">
                       <button
                         type="button"
-                        onClick={() => handleCopy(msg.message_id, msg.content)}
+                        onClick={() => handleCopy(msg.message_id, displayContent)}
                         aria-label="Copy response"
                         className="inline-flex h-7 items-center gap-1 rounded-[var(--radius-xs)] px-2 text-[12px] text-[var(--text-tertiary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
                       >
@@ -245,11 +265,10 @@ export function RepoChatView({
                         onClick={() => onFeedback(msg.message_id, "up")}
                         aria-label="Helpful response"
                         aria-pressed={fb === "up"}
-                        className={`inline-flex size-7 items-center justify-center rounded-[var(--radius-xs)] transition-colors hover:bg-[var(--bg-subtle)] ${
-                          fb === "up"
-                            ? "text-[var(--status-success)]"
-                            : "text-[var(--text-tertiary)] hover:text-[var(--text-primary)]"
-                        }`}
+                        className={`inline-flex size-7 items-center justify-center rounded-[var(--radius-xs)] transition-colors hover:bg-[var(--bg-subtle)] ${fb === "up"
+                          ? "text-[var(--status-success)]"
+                          : "text-[var(--text-tertiary)] hover:text-[var(--text-primary)]"
+                          }`}
                       >
                         <ThumbsUp className="size-3.5" aria-hidden="true" />
                       </button>
@@ -258,24 +277,13 @@ export function RepoChatView({
                         onClick={() => onFeedback(msg.message_id, "down")}
                         aria-label="Unhelpful response"
                         aria-pressed={fb === "down"}
-                        className={`inline-flex size-7 items-center justify-center rounded-[var(--radius-xs)] transition-colors hover:bg-[var(--bg-subtle)] ${
-                          fb === "down"
-                            ? "text-[var(--status-danger)]"
-                            : "text-[var(--text-tertiary)] hover:text-[var(--text-primary)]"
-                        }`}
+                        className={`inline-flex size-7 items-center justify-center rounded-[var(--radius-xs)] transition-colors hover:bg-[var(--bg-subtle)] ${fb === "down"
+                          ? "text-[var(--status-danger)]"
+                          : "text-[var(--text-tertiary)] hover:text-[var(--text-primary)]"
+                          }`}
                       >
                         <ThumbsDown className="size-3.5" aria-hidden="true" />
                       </button>
-                      {!msg.message_id.startsWith("temp-") && !msg.message_id.startsWith("err-") && (
-                        <button
-                          type="button"
-                          onClick={() => setPendingDeleteId(msg.message_id)}
-                          aria-label="Delete message"
-                          className="ml-auto inline-flex size-7 items-center justify-center rounded-[var(--radius-xs)] text-[var(--text-tertiary)] opacity-0 transition-opacity hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger)] focus-visible:opacity-100 group-hover:opacity-100"
-                        >
-                          <Trash2 className="size-3.5" aria-hidden="true" />
-                        </button>
-                      )}
                     </div>
                   )}
                 </article>
@@ -317,35 +325,6 @@ export function RepoChatView({
           </div>
         </SheetContent>
       </Sheet>
-
-      {/* Confirm Delete Message */}
-      <AlertDialog
-        open={Boolean(pendingDeleteId)}
-        onOpenChange={(o) => {
-          if (!o) setPendingDeleteId(null);
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete this message?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This removes the response from the current conversation history.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogClose variant="outline">Cancel</AlertDialogClose>
-            <Button
-              variant="destructive-solid"
-              onClick={() => {
-                if (pendingDeleteId) onDeleteMessage(pendingDeleteId);
-                setPendingDeleteId(null);
-              }}
-            >
-              Delete
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
   );
 }

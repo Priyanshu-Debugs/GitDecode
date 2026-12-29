@@ -100,7 +100,7 @@ export function RepoInsightsView({
         </div>
 
         {/* Ruled KPI Strip (zero nested cards) */}
-        <div className="grid grid-cols-2 gap-px overflow-hidden rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--border-subtle)] sm:grid-cols-5">
+        <div className="grid grid-cols-2 gap-px overflow-hidden rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--border-subtle)] sm:grid-cols-5">
           {[
             { label: "Files", value: stats.files ?? 0 },
             { label: "Classes", value: stats.classes ?? 0 },
@@ -112,7 +112,7 @@ export function RepoInsightsView({
               <div className="text-[12px] font-medium text-[var(--text-tertiary)]">
                 {kpi.label}
               </div>
-              <div className="mt-1 text-[28px] leading-tight font-semibold tracking-[-0.025em] text-[var(--text-primary)] tabular-nums">
+              <div className="mt-1.5 text-[28px] leading-none font-semibold tracking-[-0.03em] text-[var(--text-primary)] tabular-nums">
                 {Number(kpi.value).toLocaleString()}
               </div>
             </div>
@@ -121,8 +121,8 @@ export function RepoInsightsView({
 
         <div className="grid gap-6 lg:grid-cols-[1fr_1.3fr]">
           {/* Language Breakdown */}
-          <section className="rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-xs)]">
-            <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
+          <section className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-xs)]">
+            <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
               Language distribution
             </h2>
             {langBreakdown.length === 0 ? (
@@ -136,19 +136,19 @@ export function RepoInsightsView({
                     <div className="flex items-center justify-between text-[13px]">
                       <span className="inline-flex items-center gap-2 font-medium text-[var(--text-primary)]">
                         <span
-                          className="size-2.5 rounded-full"
+                          className="size-2.5 rounded-[2px]"
                           style={{ backgroundColor: getLangColor(lang.name) }}
                           aria-hidden="true"
                         />
                         {lang.name}
                       </span>
-                      <span className="text-[12px] text-[var(--text-secondary)] tabular-nums">
+                      <span className="font-mono text-[11.5px] text-[var(--text-secondary)] tabular-nums">
                         {lang.pct}% ({lang.count})
                       </span>
                     </div>
-                    <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                    <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-[2px] bg-[var(--bg-subtle)]">
                       <div
-                        className="h-full rounded-full"
+                        className="h-full rounded-[2px]"
                         style={{
                           width: `${Math.max(2, lang.pct)}%`,
                           backgroundColor: getLangColor(lang.name),
@@ -162,7 +162,7 @@ export function RepoInsightsView({
           </section>
 
           {/* Blast Radius Simulator */}
-          <section className="rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-xs)]">
+          <section className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-xs)]">
             <div className="flex items-center gap-2">
               <Activity className="size-4 text-[var(--accent)]" aria-hidden="true" />
               <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">

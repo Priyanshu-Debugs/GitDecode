@@ -4,11 +4,16 @@ import { useState, useEffect, useCallback, Suspense } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Home,
   FolderGit2,
   MessageSquare,
+  FileText,
+  Network,
+  GitBranch,
+  BarChart3,
   Plus,
   Trash2,
   Settings,
@@ -87,11 +92,11 @@ function repoShortName(githubUrl: string): string {
 }
 
 const REPO_TABS = [
-  { id: "chat", label: "Chat" },
-  { id: "report", label: "Report" },
-  { id: "graph", label: "Graph" },
-  { id: "diagrams", label: "Diagrams" },
-  { id: "insights", label: "Insights" },
+  { id: "chat", label: "Chat", icon: MessageSquare },
+  { id: "report", label: "Report", icon: FileText },
+  { id: "graph", label: "Graph", icon: Network },
+  { id: "diagrams", label: "Diagrams", icon: GitBranch },
+  { id: "insights", label: "Insights", icon: BarChart3 },
 ];
 
 function SidebarContent({ children }: { children: React.ReactNode }) {
@@ -125,12 +130,12 @@ function SidebarContent({ children }: { children: React.ReactNode }) {
   const pathActiveRepo =
     isRepoDetailPath && pathUsername && pathRepoName
       ? repos.find((r) => {
-          if (r.github_url.startsWith("local://")) {
-            return pathUsername === "local" && pathRepoName === r.github_url.replace("local://", "");
-          }
-          const parts = r.github_url.replace(/\.git$/, "").replace(/\/$/, "").split("/");
-          return parts[parts.length - 1] === pathRepoName && parts[parts.length - 2] === pathUsername;
-        })
+        if (r.github_url.startsWith("local://")) {
+          return pathUsername === "local" && pathRepoName === r.github_url.replace("local://", "");
+        }
+        const parts = r.github_url.replace(/\.git$/, "").replace(/\/$/, "").split("/");
+        return parts[parts.length - 1] === pathRepoName && parts[parts.length - 2] === pathUsername;
+      })
       : null;
 
   const resolvedRepo = isRepoDetailPath ? pathActiveRepo : activeRepo;
@@ -284,8 +289,8 @@ function SidebarContent({ children }: { children: React.ReactNode }) {
       {/* Header */}
       <div className="flex h-[var(--topbar-height)] shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-3.5">
         {!compact && (
-          <Link href="/" onClick={onNavigate} className="overflow-hidden">
-            <BrandMark size={22} />
+          <Link href="/" onClick={onNavigate} className="overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]">
+            <BrandMark size={21} />
           </Link>
         )}
         {!onNavigate && (
@@ -293,8 +298,9 @@ function SidebarContent({ children }: { children: React.ReactNode }) {
             type="button"
             onClick={() => setCollapsed((c) => !c)}
             aria-label={compact ? "Expand sidebar" : "Collapse sidebar"}
+            title={compact ? "Expand sidebar" : "Collapse sidebar"}
             className={cn(
-              "inline-flex size-7 items-center justify-center rounded-[var(--radius-xs)] text-[var(--text-tertiary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]",
+              "inline-flex size-7 items-center justify-center rounded-[var(--radius-xs)] text-[var(--text-tertiary)] transition-colors duration-[var(--dur-micro)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]",
               compact && "mx-auto"
             )}
           >
@@ -316,11 +322,11 @@ function SidebarContent({ children }: { children: React.ReactNode }) {
               onNavigate?.();
               setPaletteOpen(true);
             }}
-            className="flex h-8 w-full items-center gap-2 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-[12.5px] text-[var(--text-tertiary)] shadow-[var(--shadow-xs)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-secondary)]"
+            className="flex h-8 w-full items-center gap-2 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-[12.5px] text-[var(--text-tertiary)] shadow-[var(--shadow-xs)] transition-colors duration-[var(--dur-micro)] hover:border-[var(--border-strong)] hover:text-[var(--text-secondary)]"
           >
             <Search className="size-3.5 shrink-0" aria-hidden="true" />
-            <span className="truncate">Search…</span>
-            <kbd className="ml-auto rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1 py-0.5 font-mono text-[10px]">
+            <span className="truncate">Search workspace…</span>
+            <kbd className="ml-auto rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[10px] leading-none text-[var(--text-tertiary)]">
               ⌘K
             </kbd>
           </button>
@@ -331,7 +337,8 @@ function SidebarContent({ children }: { children: React.ReactNode }) {
             type="button"
             onClick={() => setPaletteOpen(true)}
             aria-label="Open command palette"
-            className="inline-flex size-8 items-center justify-center rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-tertiary)] hover:text-[var(--text-primary)]"
+            title="Search (⌘K)"
+            className="inline-flex size-8 items-center justify-center rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-tertiary)] transition-colors duration-[var(--dur-micro)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
           >
             <Search className="size-3.5" aria-hidden="true" />
           </button>
@@ -341,49 +348,67 @@ function SidebarContent({ children }: { children: React.ReactNode }) {
       {/* Nav Scroll Region */}
       <nav aria-label="Workspace sidebar" className="flex flex-1 flex-col gap-5 overflow-y-auto px-3 py-4">
         <div className="flex flex-col gap-0.5">
-          <Link
-            href="/dashboard"
-            onClick={onNavigate}
-            className={cn(
-              "flex items-center gap-2.5 rounded-[var(--radius-sm)] px-2.5 py-1.5 text-[13px] font-medium transition-colors",
-              pathname === "/dashboard" && !activeRepoId
-                ? "bg-[var(--bg-hover)] text-[var(--text-primary)]"
-                : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]/70 hover:text-[var(--text-primary)]",
-              compact && "justify-center px-0"
-            )}
-            title="Overview"
-          >
-            <Home className="size-4 shrink-0" aria-hidden="true" />
-            {!compact && <span>Overview</span>}
-          </Link>
-
-          <Link
-            href="/dashboard/settings"
-            onClick={onNavigate}
-            className={cn(
-              "flex items-center gap-2.5 rounded-[var(--radius-sm)] px-2.5 py-1.5 text-[13px] font-medium transition-colors",
-              pathname === "/dashboard/settings"
-                ? "bg-[var(--bg-hover)] text-[var(--text-primary)]"
-                : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]/70 hover:text-[var(--text-primary)]",
-              compact && "justify-center px-0"
-            )}
-            title="Settings & API keys"
-          >
-            <Settings className="size-4 shrink-0" aria-hidden="true" />
-            {!compact && <span>Settings</span>}
-          </Link>
+          {[
+            {
+              href: "/dashboard",
+              label: "Overview",
+              icon: Home,
+              active: pathname === "/dashboard" && !activeRepoId,
+              title: "Overview",
+            },
+            {
+              href: "/dashboard/settings",
+              label: "Settings",
+              icon: Settings,
+              active: pathname === "/dashboard/settings",
+              title: "Settings & API keys",
+            },
+          ].map(({ href, label, icon: Icon, active, title }) => (
+            <Link
+              key={href}
+              href={href}
+              onClick={onNavigate}
+              title={title}
+              className={cn(
+                "relative flex items-center gap-2.5 rounded-[var(--radius-sm)] px-2.5 py-1.5 text-[13px] font-medium transition-colors duration-[var(--dur-micro)]",
+                active
+                  ? "bg-[var(--accent-subtle)] text-[var(--text-primary)]"
+                  : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]/70 hover:text-[var(--text-primary)]",
+                compact && "justify-center px-0"
+              )}
+            >
+              {active && !compact && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-1 bottom-1 left-0 w-[2px] rounded-full bg-[var(--accent)]"
+                />
+              )}
+              <Icon
+                className={cn(
+                  "size-4 shrink-0",
+                  active ? "text-[var(--accent)]" : "text-[var(--text-tertiary)]"
+                )}
+                aria-hidden="true"
+              />
+              {!compact && <span>{label}</span>}
+            </Link>
+          ))}
         </div>
 
         {/* Repositories */}
         {!compact && (
           <div>
-            <div className="mb-1.5 flex items-center justify-between px-2.5 text-[11px] font-semibold text-[var(--text-tertiary)]">
-              <span>Repositories</span>
-              <span className="tabular-nums">{repos.length}</span>
+            <div className="mb-1.5 flex items-center justify-between px-2.5">
+              <span className="text-[11px] font-semibold tracking-[0.01em] text-[var(--text-tertiary)]">
+                Repositories
+              </span>
+              <span className="rounded-[2px] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10px] leading-none text-[var(--text-secondary)] tabular-nums">
+                {repos.length}
+              </span>
             </div>
             <div className="flex flex-col gap-0.5">
               {repos.length === 0 ? (
-                <p className="px-2.5 py-2 text-[12px] text-[var(--text-tertiary)]">
+                <p className="rounded-[var(--radius-sm)] border border-dashed border-[var(--border-default)] px-2.5 py-2.5 text-[12px] text-[var(--text-tertiary)]">
                   No repositories yet.
                 </p>
               ) : (
@@ -393,7 +418,7 @@ function SidebarContent({ children }: { children: React.ReactNode }) {
                     resolvedRepo?.id === repo.id || pathname === href;
                   const dotColor =
                     repo.status === "completed"
-                      ? "bg-[var(--status-success)]"
+                      ? "bg-[var(--accent)]"
                       : repo.status === "failed"
                         ? "bg-[var(--status-danger)]"
                         : "bg-[var(--status-warning)] gd-pulse-dot";
@@ -404,14 +429,22 @@ function SidebarContent({ children }: { children: React.ReactNode }) {
                       prefetch={repo.status === "completed"}
                       onClick={onNavigate}
                       className={cn(
-                        "flex items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-1.5 text-[13px] transition-colors",
+                        "relative flex items-center gap-2 rounded-[var(--radius-sm)] border px-2.5 py-1.5 text-[13px] transition-colors duration-[var(--dur-micro)]",
                         active
-                          ? "bg-[var(--bg-surface)] font-medium text-[var(--text-primary)] shadow-[var(--shadow-xs)]"
-                          : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]/70 hover:text-[var(--text-primary)]"
+                          ? "border-[var(--border-default)] bg-[var(--bg-surface)] font-medium text-[var(--text-primary)] shadow-[var(--shadow-xs)]"
+                          : "border-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]/70 hover:text-[var(--text-primary)]"
                       )}
                     >
+                      {active && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute top-1 bottom-1 left-0 w-[2px] rounded-full bg-[var(--accent)]"
+                        />
+                      )}
                       <span className={cn("size-1.5 shrink-0 rounded-full", dotColor)} aria-hidden="true" />
-                      <span className="truncate">{repoShortName(repo.github_url)}</span>
+                      <span className="min-w-0 flex-1 truncate" translate="no">
+                        {repoShortName(repo.github_url)}
+                      </span>
                     </Link>
                   );
                 })
@@ -424,14 +457,15 @@ function SidebarContent({ children }: { children: React.ReactNode }) {
         {!compact && (
           <div className="flex-1">
             <div className="mb-1.5 flex items-center justify-between px-2.5">
-              <span className="text-[11px] font-semibold text-[var(--text-tertiary)]">
+              <span className="text-[11px] font-semibold tracking-[0.01em] text-[var(--text-tertiary)]">
                 Recent chats
               </span>
               <button
                 type="button"
                 onClick={() => setNewChatOpen(true)}
                 aria-label="Start new conversation"
-                className="inline-flex size-5 items-center justify-center rounded-[4px] text-[var(--text-tertiary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                title="New conversation"
+                className="inline-flex size-5 items-center justify-center rounded-[2px] text-[var(--text-tertiary)] transition-colors duration-[var(--dur-micro)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
               >
                 <Plus className="size-3.5" aria-hidden="true" />
               </button>
@@ -463,16 +497,18 @@ function SidebarContent({ children }: { children: React.ReactNode }) {
                   return (
                     <div
                       key={`${chat.repoId}-${chat.session_id}`}
-                      className="group relative flex items-center rounded-[var(--radius-sm)] transition-colors hover:bg-[var(--bg-hover)]/70 focus-within:bg-[var(--bg-hover)]/70"
+                      className="group relative flex items-center rounded-[var(--radius-sm)] transition-colors duration-[var(--dur-micro)] hover:bg-[var(--bg-hover)]/70 focus-within:bg-[var(--bg-hover)]/70"
                     >
                       <Link
                         href={href}
                         onClick={onNavigate}
-                        className="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-1.5 pr-8 text-[13px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        className="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-1.5 pr-8 text-[12.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                       >
                         <MessageSquare className="size-3.5 shrink-0 text-[var(--text-tertiary)]" aria-hidden="true" />
-                        <span className="min-w-0 flex-1 truncate">{chat.repoName}</span>
-                        <span className="shrink-0 text-[11px] text-[var(--text-tertiary)] tabular-nums">
+                        <span className="min-w-0 flex-1 truncate" translate="no">
+                          {chat.repoName}
+                        </span>
+                        <span className="shrink-0 font-mono text-[10.5px] text-[var(--text-tertiary)] tabular-nums">
                           {formatted}
                         </span>
                       </Link>
@@ -481,7 +517,7 @@ function SidebarContent({ children }: { children: React.ReactNode }) {
                         disabled={deletingId === chat.session_id}
                         aria-label={`Delete conversation for ${chat.repoName}`}
                         onClick={() => setPendingDeleteChatId(chat.session_id)}
-                        className="absolute right-1.5 inline-flex size-6 items-center justify-center rounded-[4px] text-[var(--text-tertiary)] opacity-0 transition-opacity hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger)] focus-visible:opacity-100 group-hover:opacity-100"
+                        className="absolute right-1.5 inline-flex size-6 items-center justify-center rounded-[2px] text-[var(--text-tertiary)] opacity-0 transition-opacity hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger)] focus-visible:opacity-100 group-hover:opacity-100"
                       >
                         {deletingId === chat.session_id ? (
                           <Loader2 className="size-3 animate-spin" aria-hidden="true" />
@@ -497,42 +533,6 @@ function SidebarContent({ children }: { children: React.ReactNode }) {
           </div>
         )}
       </nav>
-
-      {/* Bottom Account Rail */}
-      <div className="border-t border-[var(--border-subtle)] p-2.5">
-        <Link
-          href="/dashboard/profile"
-          onClick={onNavigate}
-          className={cn(
-            "flex items-center gap-2.5 rounded-[var(--radius-sm)] px-2 py-1.5 transition-colors hover:bg-[var(--bg-hover)]",
-            compact && "justify-center px-0"
-          )}
-        >
-          {avatarUrl ? (
-            <img
-              src={avatarUrl}
-              alt=""
-              width={26}
-              height={26}
-              className="size-6.5 shrink-0 rounded-full object-cover"
-            />
-          ) : (
-            <span className="flex size-6.5 shrink-0 items-center justify-center rounded-full bg-[var(--accent-subtle)] text-[11px] font-semibold text-[var(--accent)]">
-              {initials}
-            </span>
-          )}
-          {!compact && (
-            <>
-              <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-[var(--text-primary)]">
-                {displayName}
-              </span>
-              <Badge variant={isPro ? "default" : "secondary"}>
-                {isPro ? "Pro" : "Free"}
-              </Badge>
-            </>
-          )}
-        </Link>
-      </div>
     </div>
   );
 
@@ -576,7 +576,7 @@ function SidebarContent({ children }: { children: React.ReactNode }) {
               <Link
                 href="/dashboard"
                 className={cn(
-                  "rounded-[var(--radius-xs)] px-1.5 py-1 transition-colors hover:bg-[var(--bg-subtle)]",
+                  "rounded-[var(--radius-xs)] px-1.5 py-1 transition-colors duration-[var(--dur-micro)] hover:bg-[var(--bg-subtle)]",
                   !activeRepoDisplayName
                     ? "font-semibold text-[var(--text-primary)]"
                     : "text-[var(--text-secondary)]"
@@ -592,12 +592,18 @@ function SidebarContent({ children }: { children: React.ReactNode }) {
                   <span className="truncate font-semibold text-[var(--text-primary)]" translate="no">
                     {activeRepoDisplayName}
                   </span>
+                  {resolvedRepo?.branch && (
+                    <span className="hidden items-center gap-1 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[10.5px] leading-none text-[var(--text-tertiary)] sm:inline-flex">
+                      <GitBranch className="size-2.5" aria-hidden="true" />
+                      {resolvedRepo.branch}
+                    </span>
+                  )}
                 </>
               )}
             </nav>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-3">
             {showRepoTabs && (
               <div
                 role="tablist"
@@ -606,6 +612,7 @@ function SidebarContent({ children }: { children: React.ReactNode }) {
               >
                 {REPO_TABS.map((tab) => {
                   const active = currentTab === tab.id;
+                  const Icon = tab.icon;
                   return (
                     <button
                       key={tab.id}
@@ -614,12 +621,19 @@ function SidebarContent({ children }: { children: React.ReactNode }) {
                       aria-selected={active}
                       onClick={() => handleTabChange(tab.id)}
                       className={cn(
-                        "relative flex h-full items-center px-3 text-[13px] font-medium whitespace-nowrap transition-colors duration-[var(--dur-micro)]",
+                        "relative flex h-full items-center gap-1.5 px-3 text-[13px] font-medium whitespace-nowrap transition-colors duration-[var(--dur-micro)]",
                         active
                           ? "text-[var(--text-primary)]"
                           : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                       )}
                     >
+                      <Icon
+                        className={cn(
+                          "size-3.5 shrink-0",
+                          active ? "text-[var(--accent)]" : "text-[var(--text-tertiary)]"
+                        )}
+                        aria-hidden="true"
+                      />
                       {tab.label}
                       {active && <SlidingTabIndicator layoutId="workspace-topbar-tab" />}
                     </button>
@@ -634,24 +648,50 @@ function SidebarContent({ children }: { children: React.ReactNode }) {
                   <button
                     type="button"
                     aria-label="Account options"
-                    className="inline-flex size-8 items-center justify-center overflow-hidden rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] transition-colors hover:border-[var(--border-strong)]"
+                    className="inline-flex h-8 max-w-[200px] items-center gap-2 rounded-[4px] border border-[var(--border-default)] bg-[var(--bg-surface)] p-1 text-left transition-colors duration-[var(--dur-micro)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-canvas)]/70 sm:pr-2"
                   />
                 }
               >
                 {avatarUrl ? (
-                  <img src={avatarUrl} alt="" width={32} height={32} className="size-8 object-cover" />
+                  <img
+                    src={avatarUrl}
+                    alt=""
+                    width={24}
+                    height={24}
+                    className="size-6 shrink-0 rounded-[2px] object-cover"
+                  />
                 ) : (
-                  <span className="text-[11px] font-semibold text-[var(--accent)]">{initials}</span>
-                )}
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-52">
-                <div className="flex items-center justify-between px-2.5 py-2">
-                  <span className="truncate text-[13px] font-medium text-[var(--text-primary)]">
-                    {displayName}
+                  <span className="flex size-6 shrink-0 items-center justify-center rounded-[2px] bg-[var(--accent-subtle)] text-[10px] font-semibold text-[var(--accent)]">
+                    {initials}
                   </span>
-                  <Badge variant={isPro ? "default" : "secondary"}>
-                    {isPro ? "Pro" : "Free"}
-                  </Badge>
+                )}
+                <span className="hidden truncate text-[12.5px] font-medium text-[var(--text-primary)] sm:inline">
+                  {displayName}
+                </span>
+                <ChevronDown className="hidden size-3.5 shrink-0 text-[var(--text-tertiary)] sm:inline" aria-hidden="true" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-56">
+                <div className="flex items-start justify-between gap-2 px-2.5 py-2">
+                  <div className="min-w-0">
+                    <div className="truncate text-[13px] font-semibold text-[var(--text-primary)]">
+                      {displayName}
+                    </div>
+                    {user.email && (
+                      <div className="truncate text-[11.5px] text-[var(--text-tertiary)]">
+                        {user.email}
+                      </div>
+                    )}
+                  </div>
+                  {isPro ? (
+                    <span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-[2px] bg-[#062314] px-1.5 font-mono text-[10px] font-medium text-white">
+                      <span className="size-1.5 rounded-full bg-[#4DEA9C]" aria-hidden="true" />
+                      Pro
+                    </span>
+                  ) : (
+                    <Badge variant="outline" className="font-mono text-[10px]">
+                      Free
+                    </Badge>
+                  )}
                 </div>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem render={<Link href="/dashboard/profile" />}>
@@ -681,16 +721,24 @@ function SidebarContent({ children }: { children: React.ReactNode }) {
           <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 lg:hidden">
             {REPO_TABS.map((tab) => {
               const active = currentTab === tab.id;
+              const Icon = tab.icon;
               return (
                 <button
                   key={tab.id}
                   type="button"
                   onClick={() => handleTabChange(tab.id)}
                   className={cn(
-                    "relative shrink-0 px-3 py-2.5 text-[13px] font-medium whitespace-nowrap",
+                    "relative inline-flex shrink-0 items-center gap-1.5 px-3 py-2.5 text-[13px] font-medium whitespace-nowrap",
                     active ? "text-[var(--text-primary)]" : "text-[var(--text-secondary)]"
                   )}
                 >
+                  <Icon
+                    className={cn(
+                      "size-3.5 shrink-0",
+                      active ? "text-[var(--accent)]" : "text-[var(--text-tertiary)]"
+                    )}
+                    aria-hidden="true"
+                  />
                   {tab.label}
                   {active && (
                     <span className="absolute right-2 bottom-0 left-2 h-[2px] rounded-full bg-[var(--accent)]" />

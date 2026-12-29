@@ -84,7 +84,7 @@ export function RepoGraphView({
         </div>
       </div>
 
-      <div className="nvl-light-scope min-h-[420px] flex-1 overflow-hidden rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[#FAFBFC] shadow-[var(--shadow-xs)]">
+      <div className="nvl-light-scope min-h-[420px] flex-1 overflow-hidden rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[#FAFBFC] shadow-[var(--shadow-xs)]">
         {!graphData ? (
           <div className="flex h-full items-center justify-center p-8 text-center">
             <div className="flex flex-col items-center gap-3">

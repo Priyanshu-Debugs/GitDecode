@@ -95,38 +95,38 @@ export function CommandPalette({
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Backdrop className="fixed inset-0 z-[var(--z-overlay)] bg-[#0F1720]/25" />
+        <DialogPrimitive.Backdrop className="fixed inset-0 z-[var(--z-overlay)] bg-[#062314]/30" />
         <DialogPrimitive.Popup
           aria-label="Command palette"
-          className="fixed top-[18%] left-1/2 z-[var(--z-modal)] w-[calc(100%-2rem)] max-w-[540px] -translate-x-1/2 overflow-hidden rounded-[var(--radius-lg)] border border-[var(--border-default)] bg-[var(--bg-raised)] shadow-[var(--shadow-lg)] overscroll-contain"
+          className="fixed top-[16%] left-1/2 z-[var(--z-modal)] w-[calc(100%-2rem)] max-w-[560px] -translate-x-1/2 overflow-hidden rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-raised)] shadow-[var(--shadow-lg)] overscroll-contain"
         >
           <Command className="flex flex-col" shouldFilter>
             <div className="flex items-center gap-2.5 border-b border-[var(--border-subtle)] px-4">
-              <Search className="size-4 shrink-0 text-[var(--text-tertiary)]" aria-hidden="true" />
+              <Search className="size-4 shrink-0 text-[var(--accent)]" aria-hidden="true" />
               <Command.Input
                 value={query}
                 onValueChange={setQuery}
-                placeholder="Search repositories, tabs, or actions…"
+                placeholder="Search repositories, views, or actions…"
                 className="h-12 w-full bg-transparent text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:outline-none"
               />
-              <kbd className="hidden shrink-0 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--text-tertiary)] sm:inline-block">
+              <kbd className="hidden shrink-0 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--text-tertiary)] sm:inline-block">
                 ESC
               </kbd>
             </div>
 
             <Command.List className="max-h-[340px] overflow-y-auto p-2">
-              <Command.Empty className="py-8 text-center text-[13px] text-[var(--text-tertiary)]">
+              <Command.Empty className="py-10 text-center text-[13px] text-[var(--text-tertiary)]">
                 No matching repositories or commands.
               </Command.Empty>
 
               <Command.Group
                 heading="Quick actions"
-                className="[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-[var(--text-tertiary)]"
+                className="[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:font-mono [&_[cmdk-group-heading]]:text-[10.5px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:tracking-[0.02em] [&_[cmdk-group-heading]]:text-[var(--text-tertiary)]"
               >
                 <Command.Item
                   value="Workspace overview home"
                   onSelect={() => runAction(() => router.push("/dashboard"))}
-                  className="flex cursor-pointer items-center gap-2.5 rounded-[var(--radius-sm)] px-2.5 py-2 text-[13px] text-[var(--text-primary)] aria-selected:bg-[var(--bg-subtle)]"
+                  className="relative flex cursor-pointer items-center gap-2.5 rounded-[var(--radius-sm)] px-2.5 py-2 text-[13px] text-[var(--text-primary)] aria-selected:bg-[var(--accent-subtle)] aria-selected:text-[var(--text-primary)]"
                 >
                   <Home className="size-4 text-[var(--text-tertiary)]" aria-hidden="true" />
                   Go to workspace overview
@@ -135,7 +135,7 @@ export function CommandPalette({
                   <Command.Item
                     value="Add connect new repository import github upload zip"
                     onSelect={() => runAction(onOpenAddRepo)}
-                    className="flex cursor-pointer items-center gap-2.5 rounded-[var(--radius-sm)] px-2.5 py-2 text-[13px] text-[var(--text-primary)] aria-selected:bg-[var(--bg-subtle)]"
+                    className="relative flex cursor-pointer items-center gap-2.5 rounded-[var(--radius-sm)] px-2.5 py-2 text-[13px] text-[var(--text-primary)] aria-selected:bg-[var(--accent-subtle)] aria-selected:text-[var(--text-primary)]"
                   >
                     <Plus className="size-4 text-[var(--text-tertiary)]" aria-hidden="true" />
                     Add repository
@@ -146,7 +146,7 @@ export function CommandPalette({
               {activeRepoPath && (
                 <Command.Group
                   heading="Current repository"
-                  className="mt-2 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-[var(--text-tertiary)]"
+                  className="mt-2 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:font-mono [&_[cmdk-group-heading]]:text-[10.5px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:tracking-[0.02em] [&_[cmdk-group-heading]]:text-[var(--text-tertiary)]"
                 >
                   {[
                     { tab: "chat", label: "Open Chat", icon: MessageSquare },
@@ -161,7 +161,7 @@ export function CommandPalette({
                       onSelect={() =>
                         runAction(() => router.push(`${activeRepoPath}?tab=${tab}`))
                       }
-                      className="flex cursor-pointer items-center gap-2.5 rounded-[var(--radius-sm)] px-2.5 py-2 text-[13px] text-[var(--text-primary)] aria-selected:bg-[var(--bg-subtle)]"
+                      className="relative flex cursor-pointer items-center gap-2.5 rounded-[var(--radius-sm)] px-2.5 py-2 text-[13px] text-[var(--text-primary)] aria-selected:bg-[var(--accent-subtle)] aria-selected:text-[var(--text-primary)]"
                     >
                       <Icon className="size-4 text-[var(--text-tertiary)]" aria-hidden="true" />
                       {label}
@@ -173,7 +173,7 @@ export function CommandPalette({
               {completedRepos.length > 0 && (
                 <Command.Group
                   heading="Repositories"
-                  className="mt-2 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-[var(--text-tertiary)]"
+                  className="mt-2 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:font-mono [&_[cmdk-group-heading]]:text-[10.5px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:tracking-[0.02em] [&_[cmdk-group-heading]]:text-[var(--text-tertiary)]"
                 >
                   {completedRepos.map((repo) => {
                     const name = repoDisplayName(repo.github_url);
@@ -183,11 +183,11 @@ export function CommandPalette({
                         key={repo.id}
                         value={name}
                         onSelect={() => runAction(() => router.push(path))}
-                        className="flex cursor-pointer items-center gap-2.5 rounded-[var(--radius-sm)] px-2.5 py-2 text-[13px] text-[var(--text-primary)] aria-selected:bg-[var(--bg-subtle)]"
+                        className="relative flex cursor-pointer items-center gap-2.5 rounded-[var(--radius-sm)] px-2.5 py-2 text-[13px] text-[var(--text-primary)] aria-selected:bg-[var(--accent-subtle)] aria-selected:text-[var(--text-primary)]"
                       >
                         <FolderGit2 className="size-4 text-[var(--accent)]" aria-hidden="true" />
-                        <span className="truncate">{name}</span>
-                        <span className="ml-auto font-mono text-[11px] text-[var(--text-tertiary)]">
+                        <span className="truncate" translate="no">{name}</span>
+                        <span className="ml-auto rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[10.5px] leading-none text-[var(--text-tertiary)]">
                           {repo.branch}
                         </span>
                       </Command.Item>
@@ -198,20 +198,20 @@ export function CommandPalette({
 
               <Command.Group
                 heading="Account"
-                className="mt-2 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-[var(--text-tertiary)]"
+                className="mt-2 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:font-mono [&_[cmdk-group-heading]]:text-[10.5px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:tracking-[0.02em] [&_[cmdk-group-heading]]:text-[var(--text-tertiary)]"
               >
                 <Command.Item
                   value="Settings API keys providers BYOK"
                   onSelect={() => runAction(() => router.push("/dashboard/settings"))}
-                  className="flex cursor-pointer items-center gap-2.5 rounded-[var(--radius-sm)] px-2.5 py-2 text-[13px] text-[var(--text-primary)] aria-selected:bg-[var(--bg-subtle)]"
+                  className="relative flex cursor-pointer items-center gap-2.5 rounded-[var(--radius-sm)] px-2.5 py-2 text-[13px] text-[var(--text-primary)] aria-selected:bg-[var(--accent-subtle)] aria-selected:text-[var(--text-primary)]"
                 >
                   <Settings className="size-4 text-[var(--text-tertiary)]" aria-hidden="true" />
-                  Settings & API keys
+                  Settings &amp; API keys
                 </Command.Item>
                 <Command.Item
                   value="Profile activity streak"
                   onSelect={() => runAction(() => router.push("/dashboard/profile"))}
-                  className="flex cursor-pointer items-center gap-2.5 rounded-[var(--radius-sm)] px-2.5 py-2 text-[13px] text-[var(--text-primary)] aria-selected:bg-[var(--bg-subtle)]"
+                  className="relative flex cursor-pointer items-center gap-2.5 rounded-[var(--radius-sm)] px-2.5 py-2 text-[13px] text-[var(--text-primary)] aria-selected:bg-[var(--accent-subtle)] aria-selected:text-[var(--text-primary)]"
                 >
                   <User className="size-4 text-[var(--text-tertiary)]" aria-hidden="true" />
                   Profile
@@ -219,13 +219,21 @@ export function CommandPalette({
                 <Command.Item
                   value="Pricing plans upgrade pro billing"
                   onSelect={() => runAction(() => router.push("/pricing"))}
-                  className="flex cursor-pointer items-center gap-2.5 rounded-[var(--radius-sm)] px-2.5 py-2 text-[13px] text-[var(--text-primary)] aria-selected:bg-[var(--bg-subtle)]"
+                  className="relative flex cursor-pointer items-center gap-2.5 rounded-[var(--radius-sm)] px-2.5 py-2 text-[13px] text-[var(--text-primary)] aria-selected:bg-[var(--accent-subtle)] aria-selected:text-[var(--text-primary)]"
                 >
                   <CreditCard className="size-4 text-[var(--text-tertiary)]" aria-hidden="true" />
-                  Plans & billing
+                  Plans &amp; billing
                 </Command.Item>
               </Command.Group>
             </Command.List>
+
+            <div className="flex items-center justify-between border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-2 font-mono text-[10.5px] text-[var(--text-tertiary)]">
+              <span className="flex items-center gap-3">
+                <span>↑↓ navigate</span>
+                <span>↵ open</span>
+              </span>
+              <span>esc close</span>
+            </div>
           </Command>
         </DialogPrimitive.Popup>
       </DialogPrimitive.Portal>

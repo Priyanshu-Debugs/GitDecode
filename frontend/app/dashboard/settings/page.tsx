@@ -8,6 +8,7 @@ import {
   validateProviderKey,
   type ProviderMeta,
 } from "@/app/lib/api";
+import { ProviderIcon } from "@/app/components/ProviderIcon";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -152,13 +153,16 @@ export default function SettingsPage() {
 
   return (
     <div className="min-h-full bg-[var(--bg-canvas)] px-4 py-8 sm:px-8">
-      <div className="mx-auto grid max-w-[980px] items-start gap-8 md:grid-cols-[200px_1fr]">
+      <div className="mx-auto grid max-w-[1000px] items-start gap-8 md:grid-cols-[220px_1fr]">
         {/* Section Nav */}
         <aside>
-          <h1 className="px-2.5 text-[20px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
+          <h1 className="px-2.5 text-[24px] leading-tight font-semibold tracking-[-0.025em] text-[var(--text-primary)]">
             Settings
           </h1>
-          <nav aria-label="Settings sections" className="mt-4 flex flex-col gap-1">
+          <p className="mt-1 px-2.5 text-[12.5px] text-[var(--text-tertiary)]">
+            Workspace &amp; model keys
+          </p>
+          <nav aria-label="Settings sections" className="mt-5 flex flex-col gap-0.5">
             {(
               [
                 { id: "providers", label: "API keys & providers", icon: KeyRound },
@@ -172,13 +176,25 @@ export default function SettingsPage() {
                   type="button"
                   onClick={() => setActiveTab(id)}
                   className={cn(
-                    "flex items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-2 text-left text-[13.5px] font-medium transition-colors",
+                    "relative flex items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-2 text-left text-[13.5px] font-medium transition-colors duration-[var(--dur-micro)]",
                     active
                       ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[var(--shadow-xs)]"
                       : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]/70 hover:text-[var(--text-primary)]"
                   )}
                 >
-                  <Icon className="size-4 shrink-0" aria-hidden="true" />
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-1.5 bottom-1.5 left-0 w-[2px] rounded-full bg-[var(--accent)]"
+                    />
+                  )}
+                  <Icon
+                    className={cn(
+                      "size-4 shrink-0",
+                      active ? "text-[var(--accent)]" : "text-[var(--text-tertiary)]"
+                    )}
+                    aria-hidden="true"
+                  />
                   {label}
                 </button>
               );
@@ -191,7 +207,7 @@ export default function SettingsPage() {
           {activeTab === "providers" ? (
             <>
               <div>
-                <h2 className="text-[18px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
+                <h2 className="text-[19px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
                   API keys &amp; model providers
                 </h2>
                 <p className="mt-1 text-[14px] text-[var(--text-secondary)]">
@@ -199,18 +215,22 @@ export default function SettingsPage() {
                 </p>
               </div>
 
-              <div className="flex items-start gap-3 rounded-[var(--radius-md)] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-4 py-3.5 text-[13.5px] text-[var(--text-primary)]">
-                <ShieldCheck className="mt-0.5 size-4.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
+              <div className="flex items-start gap-3 rounded-[var(--radius-md)] border border-[#062314] bg-[#062314] px-4 py-3.5 text-[13px] text-white/85">
+                <ShieldCheck className="mt-0.5 size-4.5 shrink-0 text-[#4DEA9C]" aria-hidden="true" />
                 <p className="leading-relaxed">
-                  <strong>Browser-only storage:</strong> Keys are saved solely in{" "}
-                  <code className="font-mono text-[12px]">localStorage</code>, sent over
-                  TLS only during active requests, and never stored in GitDecode databases.
+                  <strong className="font-semibold text-white">Browser-only storage:</strong>{" "}
+                  Keys are saved solely in{" "}
+                  <code className="rounded-[2px] bg-white/10 px-1 py-0.5 font-mono text-[11.5px] text-[#86F2BD]">
+                    localStorage
+                  </code>
+                  , sent over TLS only during active requests, and never stored in GitDecode databases.
                 </p>
               </div>
 
-              <div className="divide-y divide-[var(--border-subtle)] overflow-hidden rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-[var(--shadow-xs)]">
+              <div className="divide-y divide-[var(--border-subtle)] overflow-hidden rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-[var(--shadow-xs)]">
                 {Object.entries(providers).map(([providerKey, info]) => {
                   const isSaved = Boolean(getKey(providerKey));
+                  const isDirty = dirtyProviders.has(providerKey);
                   const status = testStatus[providerKey];
                   const isRevealed = Boolean(revealed[providerKey]);
                   const inputId = `api-key-${providerKey}`;
@@ -218,13 +238,32 @@ export default function SettingsPage() {
 
                   return (
                     <div key={providerKey} className="p-5 sm:p-6">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <label
-                          htmlFor={inputId}
-                          className="text-[15px] font-semibold text-[var(--text-primary)]"
-                        >
-                          {info.display_name}
-                        </label>
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-3">
+                          <span className="flex size-9 shrink-0 items-center justify-center rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
+                            <ProviderIcon provider={providerKey} size={18} />
+                          </span>
+                          <div>
+                            <label
+                              htmlFor={inputId}
+                              className="flex items-center gap-2 text-[14.5px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]"
+                            >
+                              {info.display_name}
+                              {isDirty && (
+                                <span
+                                  className="inline-flex items-center gap-1 font-mono text-[10px] font-medium text-[var(--status-warning)]"
+                                  title="Unsaved changes"
+                                >
+                                  <span className="size-1.5 rounded-full bg-[var(--status-warning)]" aria-hidden="true" />
+                                  Unsaved
+                                </span>
+                              )}
+                            </label>
+                            <p className="font-mono text-[11px] text-[var(--text-tertiary)]">
+                              Prefix: {info.key_prefix}…
+                            </p>
+                          </div>
+                        </div>
                         <div className="flex items-center gap-1.5">
                           {info.has_server_key && (
                             <Badge variant="secondary">Free tier included</Badge>
@@ -340,7 +379,7 @@ export default function SettingsPage() {
               </div>
             </>
           ) : (
-            <section className="rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-xs)] sm:p-7">
+            <section className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-xs)] sm:p-7">
               <h2 className="text-[18px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
                 Privacy &amp; data storage
               </h2>

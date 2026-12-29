@@ -7,6 +7,7 @@ import { ChatMarkdown } from "@/components/ui/ChatMarkdown";
 import ReportGenerationView from "@/app/components/ReportGenerationView";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { CornerBrackets } from "@/app/components/blueprint/BlueprintPrimitives";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -81,9 +82,10 @@ export function RepoReportView({
 
   if (!report) {
     return (
-      <div className="flex min-h-[420px] items-center justify-center px-4 py-12">
-        <div className="flex max-w-[460px] flex-col items-center rounded-[var(--radius-lg)] border border-dashed border-[var(--border-default)] bg-[var(--bg-canvas)] px-8 py-12 text-center">
-          <span className="flex size-11 items-center justify-center rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--accent)] shadow-[var(--shadow-xs)]">
+      <div className="flex min-h-[420px] items-center justify-center bg-[var(--bg-canvas)] px-4 py-12">
+        <div className="relative flex max-w-[460px] flex-col items-center rounded-[var(--radius-md)] border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)] px-8 py-12 text-center">
+          <CornerBrackets size={10} stroke={1.25} color="#118D4F" />
+          <span className="flex size-11 items-center justify-center rounded-[var(--radius-sm)] border border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent)]">
             <FileText className="size-5" aria-hidden="true" />
           </span>
           <h2 className="mt-4 text-[18px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
@@ -121,9 +123,9 @@ export function RepoReportView({
 
   const formattedDate = report.created_at
     ? new Intl.DateTimeFormat(undefined, {
-        dateStyle: "medium",
-        timeStyle: "short",
-      }).format(new Date(report.created_at))
+      dateStyle: "medium",
+      timeStyle: "short",
+    }).format(new Date(report.created_at))
     : "";
 
   return (
@@ -180,7 +182,7 @@ export function RepoReportView({
         </div>
 
         {/* White Document Sheet */}
-        <article className="rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-6 py-8 shadow-[var(--shadow-sm)] sm:px-10 sm:py-10">
+        <article className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-6 py-8 shadow-[var(--shadow-sm)] sm:px-10 sm:py-10">
           <ChatMarkdown content={report.report_markdown} />
         </article>
       </div>

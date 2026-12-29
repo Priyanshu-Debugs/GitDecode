@@ -5,6 +5,7 @@ import { motion } from "motion/react";
 import type { RepoDiagrams } from "@/app/lib/api";
 import { EASE_OUT } from "@/app/components/MotionPrimitives";
 import { Skeleton } from "@/components/ui/skeleton";
+import { CornerBrackets } from "@/app/components/blueprint/BlueprintPrimitives";
 import { cn } from "@/lib/utils";
 
 const MermaidDiagram = dynamic(
@@ -94,7 +95,8 @@ export function RepoDiagramsView({
         ) : chart ? (
           <MermaidDiagram chart={chart} isDedicatedView />
         ) : (
-          <div className="flex h-[380px] flex-col items-center justify-center rounded-[var(--radius-lg)] border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)] px-6 text-center">
+          <div className="relative flex h-[380px] flex-col items-center justify-center rounded-[var(--radius-md)] border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)] px-6 text-center">
+            <CornerBrackets size={10} stroke={1.25} color="#118D4F" />
             <p className="text-[14px] font-medium text-[var(--text-primary)]">
               Diagram not available for this view
             </p>

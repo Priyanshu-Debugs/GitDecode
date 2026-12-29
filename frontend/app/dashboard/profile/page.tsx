@@ -15,6 +15,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
+import { githubUrlToRepoPath } from "../_components/helpers";
 
 interface HeatmapDay {
   key: string;
@@ -115,11 +116,11 @@ function buildHeatmap(
 }
 
 const LEVEL_COLORS: Record<number, string> = {
-  0: "#EFF1F3",
-  1: "#C6E8D5",
-  2: "#7BCBA0",
-  3: "#2E9E6B",
-  4: "#0F7A4D",
+  0: "#EEF2F0",
+  1: "#C6EED8",
+  2: "#6BD69E",
+  3: "#118D4F",
+  4: "#062314",
 };
 
 export default function ProfilePage() {
@@ -201,15 +202,15 @@ export default function ProfilePage() {
   const avatarUrl = user.user_metadata?.avatar_url as string | undefined;
   const joined = user.created_at
     ? new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric" }).format(
-        new Date(user.created_at)
-      )
+      new Date(user.created_at)
+    )
     : null;
 
   return (
     <div className="min-h-full bg-[var(--bg-canvas)] px-4 py-8 sm:px-8">
-      <div className="mx-auto flex max-w-[980px] flex-col gap-6">
+      <div className="mx-auto flex max-w-[1000px] flex-col gap-6">
         {/* Profile Header */}
-        <section className="flex flex-wrap items-center justify-between gap-4 rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-xs)]">
+        <section className="flex flex-wrap items-center justify-between gap-4 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-xs)]">
           <div className="flex items-center gap-4">
             {avatarUrl ? (
               <img
@@ -217,23 +218,30 @@ export default function ProfilePage() {
                 alt={displayName}
                 width={56}
                 height={56}
-                className="size-14 rounded-full border border-[var(--border-subtle)] object-cover"
+                className="size-14 rounded-[4px] border border-[var(--border-default)] object-cover"
               />
             ) : (
-              <span className="flex size-14 items-center justify-center rounded-full bg-[var(--accent-subtle)] text-[18px] font-semibold text-[var(--accent)]">
+              <span className="flex size-14 items-center justify-center rounded-[4px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[18px] font-semibold text-[var(--accent)]">
                 {displayName.slice(0, 2).toUpperCase()}
               </span>
             )}
             <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
+              <div className="flex items-center gap-2.5">
+                <h1 className="text-[22px] leading-tight font-semibold tracking-[-0.025em] text-[var(--text-primary)]">
                   {displayName}
                 </h1>
-                <Badge variant={isPro ? "default" : "secondary"}>
-                  {isPro ? "Pro" : "Free"}
-                </Badge>
+                {isPro ? (
+                  <span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-[2px] bg-[#062314] px-2 font-mono text-[10.5px] font-medium text-white">
+                    <span className="size-1.5 rounded-full bg-[#4DEA9C]" aria-hidden="true" />
+                    Pro
+                  </span>
+                ) : (
+                  <Badge variant="outline" className="font-mono text-[10.5px]">
+                    Free
+                  </Badge>
+                )}
               </div>
-              <p className="mt-0.5 text-[13px] text-[var(--text-secondary)]">
+              <p className="mt-1 font-mono text-[12px] text-[var(--text-tertiary)]">
                 {handle ? `@${handle}` : user.email}
                 {joined ? ` · Member since ${joined}` : ""}
               </p>
@@ -254,7 +262,7 @@ export default function ProfilePage() {
         </section>
 
         {/* KPI Ruled Strip */}
-        <div className="grid grid-cols-2 gap-px overflow-hidden rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--border-subtle)] sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-px overflow-hidden rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--border-subtle)] sm:grid-cols-4">
           {[
             { label: "Repositories", value: repos.length },
             { label: "Conversations", value: chats.length },
@@ -265,7 +273,7 @@ export default function ProfilePage() {
               <div className="text-[12px] font-medium text-[var(--text-tertiary)]">
                 {kpi.label}
               </div>
-              <div className="mt-1 text-[26px] font-semibold tracking-[-0.025em] text-[var(--text-primary)] tabular-nums">
+              <div className="mt-1.5 text-[28px] leading-none font-semibold tracking-[-0.03em] text-[var(--text-primary)] tabular-nums">
                 {loading ? "—" : kpi.value}
               </div>
             </div>
@@ -273,12 +281,12 @@ export default function ProfilePage() {
         </div>
 
         {/* Contribution Heatmap */}
-        <section className="rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-xs)]">
+        <section className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-xs)]">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
+            <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
               Activity overview
             </h2>
-            <span className="text-[12.5px] text-[var(--text-tertiary)] tabular-nums">
+            <span className="font-mono text-[11.5px] text-[var(--text-tertiary)] tabular-nums">
               {heatmap.total} actions in the last year
             </span>
           </div>
@@ -291,7 +299,7 @@ export default function ProfilePage() {
                     <span
                       key={day.key}
                       title={`${day.dateLabel}: ${day.count} ${day.count === 1 ? "action" : "actions"}`}
-                      className="block size-[11px] rounded-[2.5px]"
+                      className="block size-[11px] rounded-[2px]"
                       style={{ backgroundColor: LEVEL_COLORS[day.level] }}
                     />
                   ))}
@@ -300,7 +308,7 @@ export default function ProfilePage() {
             </div>
           </div>
 
-          <div className="mt-3 flex items-center justify-end gap-1.5 text-[11px] text-[var(--text-tertiary)]">
+          <div className="mt-3 flex items-center justify-end gap-1.5 font-mono text-[10.5px] text-[var(--text-tertiary)]">
             <span>Less</span>
             {[0, 1, 2, 3, 4].map((lvl) => (
               <span
@@ -314,8 +322,8 @@ export default function ProfilePage() {
         </section>
 
         {/* Recent Activity List */}
-        <section className="rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-xs)]">
-          <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
+        <section className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-xs)]">
+          <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
             Recent activity
           </h2>
 
@@ -329,19 +337,22 @@ export default function ProfilePage() {
               Connect a repository or start a conversation to see activity here.
             </p>
           ) : (
-            <ul className="mt-4 divide-y divide-[var(--border-subtle)]">
+            <ul className="mt-3 -mx-2 divide-y divide-[var(--border-subtle)]">
               {chats.slice(0, 5).map((chat) => (
                 <li
                   key={chat.session_id}
-                  className="flex items-center justify-between gap-3 py-3 text-[13.5px]"
+                  className="flex items-center justify-between gap-3 rounded-[2px] px-2 py-3 text-[13.5px] transition-colors duration-[var(--dur-micro)] hover:bg-[var(--accent-subtle)]/30"
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
                     <MessageSquare className="size-4 shrink-0 text-[var(--accent)]" aria-hidden="true" />
                     <span className="truncate text-[var(--text-primary)]">
-                      Conversation in <span className="font-medium">{chat.repoName}</span>
+                      Conversation in{" "}
+                      <span className="font-medium" translate="no">
+                        {chat.repoName}
+                      </span>
                     </span>
                   </div>
-                  <span className="shrink-0 text-[12px] text-[var(--text-tertiary)] tabular-nums">
+                  <span className="shrink-0 font-mono text-[11.5px] text-[var(--text-tertiary)] tabular-nums">
                     {new Intl.DateTimeFormat("en-US", {
                       month: "short",
                       day: "numeric",
@@ -352,19 +363,19 @@ export default function ProfilePage() {
               {repos.slice(0, 4).map((repo) => (
                 <li
                   key={repo.id}
-                  className="flex items-center justify-between gap-3 py-3 text-[13.5px]"
+                  className="flex items-center justify-between gap-3 rounded-[2px] px-2 py-3 text-[13.5px] transition-colors duration-[var(--dur-micro)] hover:bg-[var(--accent-subtle)]/30"
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
                     <FolderGit2 className="size-4 shrink-0 text-[var(--text-tertiary)]" aria-hidden="true" />
                     <span className="truncate text-[var(--text-primary)]">
                       Indexed{" "}
-                      <span className="font-mono text-[12.5px]">
-                        {repo.github_url.replace("https://github.com/", "")}
+                      <span className="font-mono text-[12.5px]" translate="no">
+                        {repo.github_url.replace("https://github.com/", "").replace("local://", "local/")}
                       </span>
                     </span>
                   </div>
                   <Link
-                    href="/dashboard"
+                    href={repo.status === "completed" ? githubUrlToRepoPath(repo.github_url) : "/dashboard"}
                     className="inline-flex shrink-0 items-center gap-1 text-[12px] font-medium text-[var(--accent)] hover:text-[var(--accent-hover)]"
                   >
                     Open

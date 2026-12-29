@@ -183,8 +183,46 @@ const SHARED_COMPONENTS: Components = {
   },
 };
 
+export interface ParsedThinkResult {
+  content: string;
+  thoughts: string[];
+  isThinking: boolean;
+}
+
+/**
+ * Extracts inline `<think>...</think>` reasoning blocks emitted by reasoning LLMs.
+ * Handles multiline blocks, multiple blocks, and unclosed `<think>` tags during streaming.
+ */
+export function parseThinkBlocks(raw: string): ParsedThinkResult {
+  if (!raw) return { content: "", thoughts: [], isThinking: false };
+
+  const thoughts: string[] = [];
+  let isThinking = false;
+
+  let cleaned = raw.replace(/<think>([\s\S]*?)<\/think>/gi, (_match, inner: string) => {
+    const trimmed = inner.trim();
+    if (trimmed) thoughts.push(trimmed);
+    return "";
+  });
+
+  const openIdx = cleaned.search(/<think>/i);
+  if (openIdx !== -1) {
+    isThinking = true;
+    const partial = cleaned.slice(openIdx).replace(/^<think>/i, "").trim();
+    if (partial) thoughts.push(partial);
+    cleaned = cleaned.slice(0, openIdx);
+  }
+
+  return {
+    content: cleaned.trim(),
+    thoughts,
+    isThinking,
+  };
+}
+
 export function ChatMarkdown({ content }: { content: string }) {
-  const safeContent = preprocessMermaidContent(content || "");
+  const { content: withoutThink } = parseThinkBlocks(content || "");
+  const safeContent = preprocessMermaidContent(withoutThink);
   const fenceCount = (safeContent.match(/```/g) || []).length;
   const isUnclosedCodeBlock = fenceCount % 2 === 1;
 

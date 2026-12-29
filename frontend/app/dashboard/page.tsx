@@ -23,7 +23,6 @@ import {
   getChatHistory,
   listChatSessions,
   submitChatFeedback,
-  deleteChatMessage,
   getRepoFileContent,
   getReport,
   generateReport,
@@ -42,6 +41,7 @@ import {
 import { AgentBentoGrid } from "@/components/ui/agent-bento-grid";
 import { Button } from "@/components/ui/button";
 import DashboardLoader from "@/app/components/DashboardLoader";
+import { CornerBrackets } from "@/app/components/blueprint/BlueprintPrimitives";
 import { DirectionalPageTransition } from "@/app/components/MotionPrimitives";
 import { WorkspaceHome } from "./_components/WorkspaceHome";
 import { RepoChatView } from "./_components/RepoChatView";
@@ -552,15 +552,6 @@ function DashboardContent() {
     }
   };
 
-  const handleDeleteMessage = async (msgId: string) => {
-    try {
-      await deleteChatMessage(msgId);
-      setMessages((prev) => prev.filter((m) => m.message_id !== msgId));
-    } catch {
-      toast({ variant: "error", title: "Could not delete message" });
-    }
-  };
-
   const handleOpenFile = async (filePath: string) => {
     if (!activeRepoId) return;
     setActiveFileName(filePath);
@@ -730,9 +721,10 @@ function DashboardContent() {
 
   if (!activeRepo) {
     return (
-      <div className="flex h-full items-center justify-center p-8 text-center">
-        <div className="max-w-[420px] rounded-[var(--radius-lg)] border border-[var(--border-default)] bg-[var(--bg-surface)] p-8 shadow-[var(--shadow-xs)]">
-          <h2 className="text-[18px] font-semibold text-[var(--text-primary)]">
+      <div className="flex h-full items-center justify-center bg-[var(--bg-canvas)] p-8 text-center">
+        <div className="relative max-w-[420px] rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-surface)] p-8 shadow-[var(--shadow-xs)]">
+          <CornerBrackets size={10} stroke={1.25} color="#118D4F" />
+          <h2 className="text-[18px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
             Repository not found
           </h2>
           <p className="mt-2 text-[14px] text-[var(--text-secondary)]">
@@ -750,8 +742,8 @@ function DashboardContent() {
 
   if (activeRepo.status === "failed") {
     return (
-      <div className="flex h-full items-center justify-center p-6">
-        <div className="max-w-[460px] rounded-[var(--radius-lg)] border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] p-7 text-center">
+      <div className="flex h-full items-center justify-center bg-[var(--bg-canvas)] p-6">
+        <div className="max-w-[460px] rounded-[var(--radius-md)] border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] p-7 text-center">
           <AlertCircle className="mx-auto size-7 text-[var(--status-danger)]" aria-hidden="true" />
           <h2 className="mt-3 text-[18px] font-semibold text-[var(--text-primary)]">
             Indexing failed for {repoName}
@@ -809,7 +801,6 @@ function DashboardContent() {
             sending={chatLoading}
             onSend={handleSendChat}
             onFeedback={handleFeedback}
-            onDeleteMessage={handleDeleteMessage}
             onOpenFile={handleOpenFile}
             feedbackState={feedbackState}
             fileViewerOpen={fileViewerOpen}
