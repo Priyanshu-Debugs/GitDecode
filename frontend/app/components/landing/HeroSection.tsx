@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { ArrowRight, ArrowUpRight, ChevronDown, GitFork } from "lucide-react";
 import { useAuth } from "@/app/lib/useAuth";
 import { CornerBrackets, EyebrowChip } from "../blueprint/BlueprintPrimitives";
-import { EmeraldCanvas, MathSymbolField, HeroPixelEdge } from "../blueprint/EmeraldCanvas";
+import { EmeraldCanvas, MathSymbolField } from "../blueprint/EmeraldCanvas";
 import { ScrollReveal } from "../blueprint/ScrollReveal";
 import { TypewriterHeading } from "../blueprint/TypewriterHeading";
 import { ScrambleLabel } from "../blueprint/ScrambleLabel";
@@ -71,8 +71,8 @@ export function HeroSection() {
 
   return (
     <>
-      {/* ── Full-Viewport Animated Canvas Emerald Hero ── */}
-      <section className="gf-hero-scope relative flex h-svh max-h-[940px] min-h-[520px] w-full flex-col justify-between overflow-hidden pt-[var(--navbar-height)]">
+      {/* ── Full-Viewport Animated Canvas Emerald Hero (exact 100dvh) ── */}
+      <section className="gf-hero-scope relative flex h-[100dvh] w-full flex-col justify-between overflow-hidden pt-[var(--navbar-height)]">
         <EmeraldCanvas />
         <MathSymbolField />
         {/* Soft white top wash so dark logo and dashed nav boxes stay crisp at scrollY=0 */}
@@ -239,8 +239,8 @@ export function HeroSection() {
           </ScrollReveal>
         </div>
 
-        {/* Hairline-divided bottom hero stats strip */}
-        <ScrollReveal immediate fadeOnly delay={0.32} className="relative z-10 mx-auto w-full max-w-[1000px] px-4 sm:px-8">
+        {/* Exact hairline-divided bottom hero stats strip */}
+        <ScrollReveal immediate fadeOnly delay={0.32} className="relative z-10 mx-auto w-full max-w-[1000px] px-4 pb-2 sm:px-8 sm:pb-4">
           <dl className="grid grid-cols-3 border-t border-white/20 py-4 sm:py-5">
             {HERO_STATS.map((stat, idx) => (
               <div
@@ -260,11 +260,6 @@ export function HeroSection() {
             ))}
           </dl>
         </ScrollReveal>
-
-        {/* Exact 7-row 4x4px Stepped Pixel-Dither Edge */}
-        <div className="relative z-10 w-full">
-          <HeroPixelEdge fill="#FFFFFF" />
-        </div>
       </section>
 
       {/* ── Real Interactive GitDecode Dashboard Preview (below the fold) ── */}

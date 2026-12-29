@@ -22,22 +22,6 @@ export function EmeraldCanvas() {
     let width = 0;
     let height = 0;
 
-    // Deterministic floating pixel field
-    const pixels = Array.from({ length: 34 }, (_, i) => {
-      const s = (i * 9301 + 49297) % 233280;
-      const r1 = s / 233280;
-      const r2 = ((s * 7 + 131) % 233280) / 233280;
-      const r3 = ((s * 13 + 73) % 233280) / 233280;
-      return {
-        x: r1,
-        y: r2 * 0.88,
-        size: i % 5 === 0 ? 4 : i % 3 === 0 ? 3 : 2,
-        speed: 0.008 + r3 * 0.016,
-        phase: r2 * Math.PI * 2,
-        spark: i % 9 === 0,
-      };
-    });
-
     // Small offscreen grain tile for fast composite blitting (60fps smooth)
     const noiseCanvas = document.createElement("canvas");
     noiseCanvas.width = 160;
@@ -106,22 +90,6 @@ export function EmeraldCanvas() {
         ctx.fillStyle = pattern;
         ctx.fillRect(0, 0, width, height);
         ctx.restore();
-      }
-
-      // Floating pixel squares & tiny sparkles
-      for (const p of pixels) {
-        const dy = reduced ? 0 : ((timeSec * p.speed) % 1) * 0.12;
-        const px = p.x * width;
-        const py = ((p.y - dy + 1) % 0.92) * height;
-        const twinkle = reduced ? 0.36 : 0.16 + 0.32 * (0.5 + 0.5 * Math.sin(timeSec * 1.4 + p.phase));
-
-        ctx.fillStyle = `rgba(255, 255, 255, ${twinkle.toFixed(3)})`;
-        if (p.spark) {
-          ctx.fillRect(px - p.size * 1.2, py - 0.5, p.size * 2.4, 1);
-          ctx.fillRect(px - 0.5, py - p.size * 1.2, 1, p.size * 2.4);
-        } else {
-          ctx.fillRect(Math.round(px), Math.round(py), p.size, p.size);
-        }
       }
     };
 

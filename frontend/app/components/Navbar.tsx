@@ -69,6 +69,7 @@ const NAV_LINKS = [
 
 export default function Navbar() {
   const [scrolled, setScrolled] = useState(false);
+  const [hiddenOverPreview, setHiddenOverPreview] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [megaOpen, setMegaOpen] = useState(false);
   const [activeMegaId, setActiveMegaId] = useState(PRODUCT_ITEMS[0].id);
@@ -80,11 +81,35 @@ export default function Navbar() {
   const { isPro } = useSubscription();
 
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 18);
+    let rafId = 0;
+    const syncScroll = () => {
+      rafId = 0;
+      setScrolled(window.scrollY > 18);
+
+      if (pathname === "/") {
+        const preview = document.getElementById("preview");
+        if (preview) {
+          const rect = preview.getBoundingClientRect();
+          setHiddenOverPreview(rect.top <= 72 && rect.bottom >= 160);
+          return;
+        }
+      }
+      setHiddenOverPreview(false);
+    };
+
+    const onScroll = () => {
+      if (!rafId) rafId = window.requestAnimationFrame(syncScroll);
+    };
+
     onScroll();
     window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
-  }, []);
+    window.addEventListener("resize", onScroll);
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [pathname]);
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
@@ -126,8 +151,12 @@ export default function Navbar() {
 
   return (
     <header
+      aria-hidden={hiddenOverPreview || undefined}
       className={cn(
-        "fixed top-0 right-0 left-0 z-[var(--z-topbar)] h-[var(--navbar-height)] w-full transition-[background-color,backdrop-filter,border-color] duration-500 ease",
+        "fixed top-0 right-0 left-0 z-[var(--z-topbar)] h-[var(--navbar-height)] w-full transition-[transform,opacity,background-color,backdrop-filter,border-color] duration-[320ms] ease-[cubic-bezier(0.22,1,0.36,1)]",
+        hiddenOverPreview
+          ? "pointer-events-none -translate-y-full opacity-0"
+          : "translate-y-0 opacity-100",
         scrolled
           ? "border-b border-dashed border-[rgba(6,35,20,0.16)] bg-white/72 backdrop-blur-[24px]"
           : pathname === "/"
@@ -169,7 +198,7 @@ export default function Navbar() {
             </button>
 
             {/* Sharp Dashed Mega-Menu Panel */}
-            {megaOpen && (
+            {megaOpen && !hiddenOverPreview && (
               <div className="absolute top-full left-1/2 z-50 -translate-x-1/2 pt-2">
                 <div className="grid w-[min(700px,90vw)] grid-cols-[1.2fr_1fr] gap-2 border border-dashed border-[rgba(6,35,20,0.22)] bg-white p-1.5">
                   <div className="flex flex-col gap-0.5">
