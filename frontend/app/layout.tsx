@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import Script from "next/script";
 import { Rethink_Sans, Geist_Mono } from "next/font/google";
 import AnalyticsTracker from "./components/AnalyticsTracker";
 import { ToastProvider } from "./components/ToastProvider";
@@ -30,6 +31,8 @@ const geistMono = Geist_Mono({
 
 const googleSiteVerification =
   process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION || undefined;
+const gaMeasurementId =
+  process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID || undefined;
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
@@ -41,9 +44,14 @@ export const metadata: Metadata = {
   },
   description: DEFAULT_DESCRIPTION,
   icons: {
-    icon: [{ url: "/icon.svg", type: "image/svg+xml" }],
-    shortcut: "/icon.svg",
-    apple: "/icon.svg",
+    icon: [
+      { url: "/icon/48", sizes: "48x48", type: "image/png" },
+      { url: "/icon/192", sizes: "192x192", type: "image/png" },
+      { url: "/icon/512", sizes: "512x512", type: "image/png" },
+      { url: "/icon.svg", type: "image/svg+xml" },
+    ],
+    shortcut: "/icon/48",
+    apple: [{ url: "/apple-icon", sizes: "180x180", type: "image/png" }],
   },
   keywords: CORE_KEYWORDS,
   authors: [{ name: SITE_NAME, url: SITE_URL }],
@@ -107,7 +115,7 @@ const organizationSchema = {
   name: SITE_NAME,
   alternateName: SITE_ALTERNATE_NAMES,
   url: SITE_URL,
-  logo: `${SITE_URL}/icon.svg`,
+  logo: `${SITE_URL}/icon/512`,
   sameAs: [SITE_GITHUB_URL],
   contactPoint: {
     "@type": "ContactPoint",
@@ -145,6 +153,20 @@ export default function RootLayout({
         </a>
         <AnalyticsTracker />
         <ToastProvider>{children}</ToastProvider>
+        {gaMeasurementId && (
+          <>
+            <Script
+              src={`https://www.googletagmanager.com/gtag/js?id=${gaMeasurementId}`}
+              strategy="afterInteractive"
+            />
+            <Script id="google-analytics" strategy="afterInteractive">
+              {`window.dataLayer = window.dataLayer || [];
+function gtag(){dataLayer.push(arguments);}
+gtag('js', new Date());
+gtag('config', '${gaMeasurementId}');`}
+            </Script>
+          </>
+        )}
       </body>
     </html>
   );
