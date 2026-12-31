@@ -29,5 +29,14 @@ async def guardrail_node(state: AgentState) -> Dict[str, Any]:
         error_msg = f"ERROR IN GUARDRAIL API: {str(e)}\n\nTraceback:\n{traceback.format_exc()}"
         from langchain_core.messages import AIMessage
         response = AIMessage(content=error_msg)
+
+    if hasattr(response, "additional_kwargs"):
+        response.additional_kwargs["trace_steps"] = [
+            {
+                "title": "Scope check complete",
+                "summary": "Handled directly without repository retrieval",
+                "details": ["Query classified as a greeting or outside repository scope."],
+            }
+        ]
     
     return {"messages": [response]}

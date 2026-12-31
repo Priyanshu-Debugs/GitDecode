@@ -1,6 +1,9 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
+@import "streamdown/styles.css";
+@import "katex/dist/katex.min.css";
+@source "../node_modules/streamdown/dist/*.js";
 
 /* ═══════════════════════════════════════════════════════════════════
    GitDecode Light-Only Design System — Single Canonical Token Layer

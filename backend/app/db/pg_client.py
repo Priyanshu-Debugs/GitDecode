@@ -38,7 +38,20 @@ class SupabasePGClient:
 
     def __init__(self, supabase_url: str, service_role_key: str) -> None:
         self._client: SupabaseClient = create_client(supabase_url, service_role_key)
+        self._has_trace_column: bool | None = None
         logger.info("Supabase client initialized for %s", supabase_url)
+
+    def _check_trace_column(self) -> bool:
+        """Check once whether optional chat_messages.trace JSONB column exists."""
+        if self._has_trace_column is not None:
+            return self._has_trace_column
+        try:
+            self._client.table("chat_messages").select("trace").limit(1).execute()
+            self._has_trace_column = True
+        except Exception:
+            logger.info("chat_messages.trace column not present; skipping trace persistence.")
+            self._has_trace_column = False
+        return self._has_trace_column
 
     # ══════════════════════════════════════════════════════════════════════
     #  Repos
@@ -559,6 +572,7 @@ class SupabasePGClient:
         role: str,
         content: str,
         sources: list[dict[str, Any]] | None = None,
+        trace: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Insert a single chat message.
 
@@ -569,24 +583,22 @@ class SupabasePGClient:
             role: ``"user"`` or ``"assistant"``.
             content: The message text.
             sources: Optional list of code source references (for assistant replies).
+            trace: Optional structured reasoning trace steps (persisted only if column exists).
 
         Returns:
             The inserted row as a dictionary.
         """
-        response = (
-            self._client.table("chat_messages")
-            .insert(
-                {
-                    "user_id": user_id,
-                    "repo_id": repo_id,
-                    "session_id": session_id,
-                    "role": role,
-                    "content": content,
-                    "sources": sources or [],
-                }
-            )
-            .execute()
-        )
+        payload: dict[str, Any] = {
+            "user_id": user_id,
+            "repo_id": repo_id,
+            "session_id": session_id,
+            "role": role,
+            "content": content,
+            "sources": sources or [],
+        }
+        if trace and self._check_trace_column():
+            payload["trace"] = trace
+        response = self._client.table("chat_messages").insert(payload).execute()
         return response.data[0]
 
     async def delete_chat_message(self, message_id: str) -> None:

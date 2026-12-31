@@ -11,4 +11,5 @@ class AgentState(TypedDict):
     repo_id: str
     user_id: str
     routing_decision: Optional[Literal["VISUALIZE", "QA", "IMPACT", "GUARDRAIL", "REPO_SUMMARY"]]
+    routing_reason: Optional[str]
     llm_config: Optional[dict]

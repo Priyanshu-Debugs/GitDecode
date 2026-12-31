@@ -51,12 +51,12 @@ class ASTRouter:
         sample_files = [f for _, f in scored][:500]
 
         system_prompt = (
-            "You are a code routing assistant. Your job is to identify ONLY the files that directly implement or define what the user's query is asking about.\n\n"
+            "You are a code routing assistant. Your job is to identify the files that directly implement or define what the user's query is asking about.\n\n"
             "STRICT RULES:\n"
-            "1. If the user asks about a specific file by name (e.g. 'explain omdb_utils.py'), return ONLY that file. Nothing else.\n"
-            "2. If the user asks about a function or class, return ONLY the file(s) that define that function or class.\n"
-            "3. NEVER include files that merely import or call the target — those are callers, not the subject.\n"
-            "4. Return the minimum set of files. 1-2 files maximum unless the query explicitly spans multiple files.\n\n"
+            "1. If the user asks about a single specific file by name (e.g. 'explain omdb_utils.py'), return ONLY that file.\n"
+            "2. If the user asks about a specific function or class, return ONLY the file(s) that define that function or class.\n"
+            "3. If the user explicitly asks about a folder, layer, or multiple files (e.g. 'explain all routes', 'each file in backend/app/services'), return all directly matching files in that scope (up to 15).\n"
+            "4. For single-item questions, NEVER include files that merely import or call the target — return 1-2 files maximum.\n\n"
             f"Available Files in Repository:\n" + "\n".join([f"- {f}" for f in sample_files]) + "\n\n"
             "Respond strictly with a JSON object containing 'files' and 'symbols'."
         )

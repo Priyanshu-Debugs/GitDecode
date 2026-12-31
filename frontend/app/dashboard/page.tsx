@@ -467,6 +467,7 @@ function DashboardContent() {
         created_at: new Date().toISOString(),
         sources: [],
         thinking: [],
+        trace: [],
       };
 
       setMessages((prev) => [...prev, userMsg, assistantMsg]);
@@ -493,6 +494,19 @@ function DashboardContent() {
                 next.set("session_id", extra.session_id);
                 router.replace(`${pathname}?${next.toString()}`, { scroll: false });
               }
+            } else if (type === "trace" && content && typeof content === "object") {
+              setMessages((prev) =>
+                prev.map((m) => {
+                  if (m.message_id !== tempAssistantId && m.message_id !== realId) return m;
+                  const existing = m.trace || [];
+                  const idx = existing.findIndex((s) => s.id === content.id);
+                  const nextTrace =
+                    idx >= 0
+                      ? existing.map((s, i) => (i === idx ? content : s))
+                      : [...existing, content];
+                  return { ...m, trace: nextTrace };
+                })
+              );
             } else if (type === "thought") {
               setMessages((prev) =>
                 prev.map((m) =>

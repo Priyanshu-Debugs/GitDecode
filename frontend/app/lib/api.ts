@@ -125,6 +125,22 @@ export interface BlastRadiusResult {
   depth: number;
 }
 
+export interface TraceSubStep {
+  title: string;
+  summary?: string;
+  details?: string[];
+}
+
+export interface TraceStep {
+  id: string;
+  title: string;
+  summary?: string;
+  status?: "active" | "complete";
+  duration_ms?: number | null;
+  details?: string[];
+  substeps?: TraceSubStep[];
+}
+
 export interface ChatMessage {
   message_id: string;
   session_id: string;
@@ -138,7 +154,8 @@ export interface ChatMessage {
     snippet?: string;
     node_type?: string;
   }>;
-  thinking?: string[]; // Added for thinking process
+  thinking?: string[]; // Legacy status strings
+  trace?: TraceStep[]; // Structured expandable agent/routing trace
 }
 
 export interface ChatHistory {
@@ -363,7 +380,7 @@ export async function streamChatMessage(
   repoId: string,
   message: string,
   sessionId: string | undefined,
-  onUpdate: (type: "thought" | "token" | "message_id" | "user_message_id" | "done" | "sources", content: any, extra?: any) => void,
+  onUpdate: (type: "thought" | "trace" | "token" | "message_id" | "user_message_id" | "done" | "sources", content: any, extra?: any) => void,
   llmConfig?: { provider: string; model: string; api_key: string | null; context_window?: number }
 ): Promise<void> {
 
@@ -428,10 +445,10 @@ export async function streamChatMessage(
             tokenQueue += (data.content || "");
             flushQueue();
           } else if (data.type === "token") {
-            tokenQueue += (data.content || "");
-            flushQueue();
+            // Stream live SSE tokens immediately without artificial delay
+            if (data.content) onUpdate("token", data.content);
           } else {
-            onUpdate(data.type, data.content || "");
+            onUpdate(data.type, data.content ?? "");
           }
         } catch (e) {
           console.warn("Failed to parse SSE JSON", e, line);

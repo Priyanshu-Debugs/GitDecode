@@ -38,7 +38,7 @@ async def visualizer_node(state: AgentState) -> Dict[str, Any]:
             context += f"- {e['source']} -> {e['target']}\n"
     
     # Truncate context if necessary to fit context window
-    context_window = state.get("llm_config", {}).get("context_window", 1_000_000)
+    context_window = (state.get("llm_config") or {}).get("context_window", 1_000_000)
     max_chars = int(context_window * 3)
     if len(context) > max_chars:
         logger.warning(f"Visualizer context exceeds model limits ({len(context)} chars > {max_chars} chars). Truncating.")
@@ -47,9 +47,20 @@ async def visualizer_node(state: AgentState) -> Dict[str, Any]:
     messages = [
         SystemMessage(content=VISUALIZER_PROMPT),
         *state.get("messages", []),
-        SystemMessage(content=f"Context:\n{context}\n\nCRITICAL: You MUST start your response with a <think> block. Inside the <think> block, you MUST write out your analysis as a structured bulleted list of at least 3 sub-points before closing with </think> and providing your final answer. Do NOT output an empty think block or an unstructured paragraph!")
+        SystemMessage(content=f"Context:\n{context}\n\nOUTPUT RULE: Output ONLY the single ```mermaid ... ``` code block. Do NOT output <think>, <thinking>, internal reasoning, or conversational text.")
     ]
     
     response = await llm.ainvoke(messages, config={"tags": ["final_answer"]})
+    file_count = sum(1 for n in nodes if n.get("type") == "file")
+    edge_count = sum(1 for e in edges if e.get("type") == "IMPORTS")
+    trace_steps = [
+        {
+            "title": "Graph loaded for diagram",
+            "summary": f"{file_count} file node(s) and {edge_count} IMPORTS edge(s)",
+            "details": ["Generating Mermaid.js diagram strictly from indexed graph relationships."],
+        }
+    ]
+    if hasattr(response, "additional_kwargs"):
+        response.additional_kwargs["trace_steps"] = trace_steps
     
     return {"messages": [response]}

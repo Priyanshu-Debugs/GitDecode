@@ -10,10 +10,12 @@ Endpoints:
 """
 
 import logging
+import re
+import time
 from uuid import UUID, uuid4
 import json
 import asyncio
-from typing import AsyncGenerator
+from typing import Any, AsyncGenerator
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
@@ -29,6 +31,132 @@ from app.services.subscription import get_user_plan, get_plan_limits
 
 
 logger = logging.getLogger(__name__)
+
+_THINK_TAGS = ("think", "thinking", "thought", "reasoning")
+_OPEN_THINK_RE = re.compile(r"^<(think|thinking|thought|reasoning)(?:\s[^>]*)?>", re.IGNORECASE)
+_CLOSE_THINK_RES = {
+    tag: re.compile(rf"</{tag}\s*>", re.IGNORECASE)
+    for tag in _THINK_TAGS
+}
+
+
+def _extract_visible_text(content: Any) -> str:
+    """Extract user-visible text from LangChain message content, skipping native thought blocks."""
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict):
+                if block.get("thought") is True:
+                    continue
+                if block.get("type") in ("thinking", "thought", "reasoning"):
+                    continue
+                text = block.get("text")
+                if isinstance(text, str):
+                    parts.append(text)
+        return "".join(parts)
+    return str(content)
+
+
+class _LeadingThinkFilter:
+    """Strips leading <think>/<thinking>/<thought>/<reasoning> blocks across streamed chunks."""
+
+    def __init__(self) -> None:
+        self._buf = ""
+        self._in_tag: str | None = None
+        self._started_output = False
+
+    def feed(self, text: str) -> str:
+        if not text:
+            return ""
+        if self._started_output:
+            return text
+
+        self._buf += text
+        out_parts: list[str] = []
+
+        while self._buf and not self._started_output:
+            if self._in_tag is not None:
+                match = _CLOSE_THINK_RES[self._in_tag].search(self._buf)
+                if match:
+                    self._buf = self._buf[match.end():]
+                    self._in_tag = None
+                    continue
+                keep = len(f"</{self._in_tag}>") + 4
+                if len(self._buf) > keep:
+                    self._buf = self._buf[-keep:]
+                break
+
+            stripped = self._buf.lstrip()
+            if not stripped:
+                self._buf = ""
+                break
+
+            self._buf = stripped
+            open_match = _OPEN_THINK_RE.match(self._buf)
+            if open_match:
+                self._in_tag = open_match.group(1).lower()
+                self._buf = self._buf[open_match.end():]
+                continue
+
+            if self._could_be_open_tag_prefix(self._buf):
+                break
+
+            self._started_output = True
+            out_parts.append(self._buf)
+            self._buf = ""
+
+        return "".join(out_parts)
+
+    def finish(self) -> str:
+        if self._started_output:
+            return ""
+        if self._in_tag is not None:
+            self._buf = ""
+            self._in_tag = None
+            return ""
+        rem = self._buf.lstrip()
+        self._buf = ""
+        if rem:
+            self._started_output = True
+        return rem
+
+    @staticmethod
+    def _could_be_open_tag_prefix(s: str) -> bool:
+        if not s.startswith("<"):
+            return False
+        lower = s.lower()
+        for tag in _THINK_TAGS:
+            if f"<{tag}>".startswith(lower):
+                return True
+            if lower.startswith(f"<{tag}") and ">" not in lower:
+                return True
+        return False
+
+
+def _strip_leading_think_blocks(text: str) -> str:
+    """Remove any leading <think>/<thinking>/<thought>/<reasoning> blocks from a full response."""
+    think_filter = _LeadingThinkFilter()
+    return think_filter.feed(text) + think_filter.finish()
+
+
+def _build_lc_history(history: list[dict[str, Any]], current_message: str) -> list[Any]:
+    """Convert stored chat history (excluding the newly inserted message) to LangChain messages."""
+    from langchain_core.messages import HumanMessage as HM, AIMessage as AIM
+
+    lc_messages: list[Any] = []
+    for msg in history[:-1]:
+        if msg["role"] == "user":
+            lc_messages.append(HM(content=msg["content"]))
+        else:
+            lc_messages.append(AIM(content=_strip_leading_think_blocks(msg["content"])))
+    lc_messages.append(HumanMessage(content=current_message))
+    return lc_messages
 
 router = APIRouter(
     prefix="/chat",
@@ -90,16 +218,7 @@ async def send_message(
     )
 
     # Build LangChain messages from history (exclude current message)
-    from langchain_core.messages import HumanMessage as HM, AIMessage as AIM
-    lc_messages = []
-    for msg in history[:-1]:  # Exclude the message we just inserted
-        if msg["role"] == "user":
-            lc_messages.append(HM(content=msg["content"]))
-        else:
-            lc_messages.append(AIM(content=msg["content"]))
-
-    # Add current message
-    lc_messages.append(HumanMessage(content=request.message))
+    lc_messages = _build_lc_history(history, request.message)
 
     # 3. Invoke the LangGraph agent pipeline
     try:
@@ -112,20 +231,11 @@ async def send_message(
             "llm_config": request.llm_config.model_dump() if request.llm_config else None,
         })
 
-        # Extract the assistant's response (last message)
-        ai_response = result["messages"][-1].content
-        if hasattr(ai_response, "content"):
-            ai_response = ai_response.content
-            
-        # Parse list into string if Gemini returned structured blocks
-        if isinstance(ai_response, list):
-            extracted_text = ""
-            for block in ai_response:
-                if isinstance(block, dict) and "text" in block:
-                    extracted_text += block["text"]
-                elif isinstance(block, str):
-                    extracted_text += block
-            ai_response = extracted_text
+        # Extract the assistant's response (last message), stripping any thinking blocks
+        raw_content = result["messages"][-1].content
+        if hasattr(raw_content, "content"):
+            raw_content = raw_content.content
+        ai_response = _strip_leading_think_blocks(_extract_visible_text(raw_content))
     except Exception as e:
         logger.exception("Agent pipeline failed: %s", str(e))
         ai_response = (
@@ -194,27 +304,46 @@ async def stream_message(
         yield f"data: {json.dumps({'type': 'thought', 'content': 'Analyzing query...'})}\n\n"
 
         history = await pg.get_chat_history(session_id=session_id, user_id=user.id, limit=20)
-        from langchain_core.messages import HumanMessage as HM, AIMessage as AIM
-        lc_messages = []
-        for msg in history[:-1]:
-            if msg["role"] == "user":
-                lc_messages.append(HM(content=msg["content"]))
-            else:
-                lc_messages.append(AIM(content=msg["content"]))
-        lc_messages.append(HumanMessage(content=request.message))
-
+        lc_messages = _build_lc_history(history, request.message)
 
         final_response_text = ""
         final_sources = []
+        trace_steps: list[dict[str, Any]] = []
+        step_started_at: dict[str, float] = {}
+        saw_stream_chunks = False
         streamed_tokens = False
+        think_filter = _LeadingThinkFilter()
+        routed_decision = "Unknown"
+
+        def _upsert_trace(step: dict[str, Any]) -> None:
+            for idx, existing in enumerate(trace_steps):
+                if existing.get("id") == step.get("id"):
+                    trace_steps[idx] = step
+                    return
+            trace_steps.append(step)
+
         try:
-            # We stream events to yield tokens and thoughts for each node
+            # Emit initial active routing step
+            step_started_at["supervisor"] = time.perf_counter()
+            supervisor_start_step = {
+                "id": "supervisor",
+                "title": "Intent routing",
+                "summary": "Classifying your question and selecting the best agent...",
+                "status": "active",
+                "details": [],
+                "substeps": [],
+            }
+            _upsert_trace(supervisor_start_step)
+            yield f"data: {json.dumps({'type': 'trace', 'content': supervisor_start_step})}\n\n"
+
+            # We stream events to yield tokens, sources, and structured trace steps
             async for event in agent_graph.astream_events({
                 "messages": lc_messages,
                 "user_query": request.message,
                 "repo_id": str(request.repo_id),
                 "user_id": user.id,
                 "routing_decision": None,
+                "routing_reason": None,
                 "llm_config": request.llm_config.model_dump() if request.llm_config else None,
             }, version="v2"):
                 kind = event.get("event")
@@ -222,64 +351,106 @@ async def stream_message(
 
                 if kind == "on_chat_model_stream":
                     if "final_answer" in event.get("tags", []):
-                        streamed_tokens = True
                         chunk = event["data"].get("chunk")
                         if chunk and hasattr(chunk, "content"):
-                            content = chunk.content
-                            if content:
-                                if isinstance(content, str):
-                                    yield f"data: {json.dumps({'type': 'token', 'content': content})}\n\n"
-                                    final_response_text += content
-                                elif isinstance(content, list):
-                                    for block in content:
-                                        if isinstance(block, dict) and "text" in block:
-                                            yield f"data: {json.dumps({'type': 'token', 'content': block['text']})}\n\n"
-                                            final_response_text += block["text"]
-                                        elif isinstance(block, str):
-                                            yield f"data: {json.dumps({'type': 'token', 'content': block})}\n\n"
-                                            final_response_text += block
+                            visible = _extract_visible_text(chunk.content)
+                            if visible:
+                                saw_stream_chunks = True
+                                clean_chunk = think_filter.feed(visible)
+                                if clean_chunk:
+                                    streamed_tokens = True
+                                    yield f"data: {json.dumps({'type': 'token', 'content': clean_chunk})}\n\n"
+                                    final_response_text += clean_chunk
                 
                 elif kind == "on_chain_start":
                     if name == "supervisor":
+                        step_started_at["supervisor"] = time.perf_counter()
                         yield f"data: {json.dumps({'type': 'thought', 'content': 'Loading context...'})}\n\n"
+                    elif name in ["QA", "VISUALIZE", "IMPACT", "GUARDRAIL", "REPO_SUMMARY"]:
+                        step_started_at["engine"] = time.perf_counter()
+                        engine_start = {
+                            "id": "engine",
+                            "title": f"{name} agent",
+                            "summary": "Loading relevant codebase context and generating answer...",
+                            "status": "active",
+                            "details": [],
+                            "substeps": [],
+                        }
+                        _upsert_trace(engine_start)
+                        yield f"data: {json.dumps({'type': 'trace', 'content': engine_start})}\n\n"
                 
                 elif kind == "on_chain_end":
                     if name == "supervisor":
                         output = event["data"].get("output", {})
                         decision = output.get("routing_decision", "Unknown") if isinstance(output, dict) else "Unknown"
+                        reason = output.get("routing_reason", "") if isinstance(output, dict) else ""
+                        routed_decision = decision
+                        dur_ms = int((time.perf_counter() - step_started_at.get("supervisor", time.perf_counter())) * 1000)
+                        supervisor_done = {
+                            "id": "supervisor",
+                            "title": "Intent routing",
+                            "summary": f"Routed to {decision} agent",
+                            "status": "complete",
+                            "duration_ms": dur_ms,
+                            "details": [
+                                f"Selected agent: {decision}",
+                                *([f"Reason: {reason}"] if reason else []),
+                            ],
+                            "substeps": (
+                                [{"title": "Why this agent", "summary": reason, "details": []}]
+                                if reason
+                                else []
+                            ),
+                        }
+                        _upsert_trace(supervisor_done)
+                        yield f"data: {json.dumps({'type': 'trace', 'content': supervisor_done})}\n\n"
                         yield f"data: {json.dumps({'type': 'thought', 'content': f'Classified intent. Routing to {decision} engine...'})}\n\n"
                     elif name in ["QA", "VISUALIZE", "IMPACT", "GUARDRAIL", "REPO_SUMMARY"]:
-                        yield f"data: {json.dumps({'type': 'thought', 'content': f'Generated insights from {name} engine.'})}\n\n"
+                        dur_ms = int((time.perf_counter() - step_started_at.get("engine", time.perf_counter())) * 1000)
                         output = event["data"].get("output", {})
+                        substeps: list[dict[str, Any]] = []
                         
                         if isinstance(output, dict) and "messages" in output and len(output["messages"]) > 0:
                             last_msg = output["messages"][-1]
                             
-                            # Extract Sources
-                            if hasattr(last_msg, "additional_kwargs") and "sources" in last_msg.additional_kwargs:
-                                final_sources = last_msg.additional_kwargs["sources"]
-                                yield f"data: {json.dumps({'type': 'sources', 'content': final_sources})}\n\n"
+                            # Extract Sources & Node Substeps
+                            if hasattr(last_msg, "additional_kwargs"):
+                                if "sources" in last_msg.additional_kwargs:
+                                    final_sources = last_msg.additional_kwargs["sources"]
+                                    yield f"data: {json.dumps({'type': 'sources', 'content': final_sources})}\n\n"
+                                if "trace_steps" in last_msg.additional_kwargs:
+                                    substeps = last_msg.additional_kwargs["trace_steps"]
                                 
                             # If we didn't stream tokens (e.g. SDK Context Caching fallback), extract final text
-                            if not streamed_tokens:
-                                ai_response = last_msg.content if hasattr(last_msg, "content") else last_msg
-                                if isinstance(ai_response, list):
-                                    extracted = ""
-                                    for block in ai_response:
-                                        if isinstance(block, dict) and "text" in block:
-                                            extracted += block["text"]
-                                        elif isinstance(block, str):
-                                            extracted += block
-                                    final_response_text = extracted
-                                else:
-                                    final_response_text = str(ai_response)
+                            if not saw_stream_chunks:
+                                raw_content = last_msg.content if hasattr(last_msg, "content") else last_msg
+                                final_response_text = _strip_leading_think_blocks(_extract_visible_text(raw_content))
+
+                        engine_done = {
+                            "id": "engine",
+                            "title": f"{name} agent",
+                            "summary": f"Completed in {dur_ms / 1000:.1f}s" + (f" · {len(final_sources)} source(s)" if final_sources else ""),
+                            "status": "complete",
+                            "duration_ms": dur_ms,
+                            "details": [f"Engine: {name}", f"Referenced sources: {len(final_sources)}"],
+                            "substeps": substeps,
+                        }
+                        _upsert_trace(engine_done)
+                        yield f"data: {json.dumps({'type': 'trace', 'content': engine_done})}\n\n"
+                        yield f"data: {json.dumps({'type': 'thought', 'content': f'Generated insights from {name} engine.'})}\n\n"
+            if saw_stream_chunks:
+                tail = think_filter.finish()
+                if tail:
+                    streamed_tokens = True
+                    yield f"data: {json.dumps({'type': 'token', 'content': tail})}\n\n"
+                    final_response_text += tail
         except Exception as e:
             logger.exception("Agent pipeline failed: %s", str(e))
             final_response_text = "I encountered an error processing your request. Please try again."
 
         yield f"data: {json.dumps({'type': 'thought', 'content': 'Finalizing answer...'})}\n\n"
 
-        # Persist assistant msg
+        # Persist assistant msg (trace is persisted only when the optional column exists)
         assistant_msg = await pg.insert_chat_message(
             user_id=user.id,
             repo_id=str(request.repo_id),
@@ -287,6 +458,7 @@ async def stream_message(
             role="assistant",
             content=final_response_text,
             sources=final_sources,
+            trace=trace_steps,
         )
 
         yield f"data: {json.dumps({'type': 'message_id', 'content': assistant_msg['id'], 'session_id': session_id})}\n\n"
@@ -326,9 +498,14 @@ async def get_history(
                 message_id=msg["id"],
                 session_id=msg["session_id"],
                 role=msg["role"],
-                content=msg["content"],
+                content=(
+                    _strip_leading_think_blocks(msg["content"])
+                    if msg["role"] == "assistant"
+                    else msg["content"]
+                ),
                 created_at=msg["created_at"],
                 sources=msg.get("sources", []),
+                trace=msg.get("trace") or [],
             )
             for msg in messages
         ],

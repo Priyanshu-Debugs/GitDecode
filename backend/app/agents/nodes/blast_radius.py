@@ -145,7 +145,7 @@ async def blast_radius_node(state: AgentState) -> Dict[str, Any]:
     context = f"Impact Graph JSON:\n{json.dumps(impact_data, indent=2)}"
 
     # Truncate context if necessary to fit context window
-    context_window = state.get("llm_config", {}).get("context_window", 1_000_000)
+    context_window = (state.get("llm_config") or {}).get("context_window", 1_000_000)
     max_chars = int(context_window * 3)
     if len(context) > max_chars:
         logger.warning(f"Blast radius context exceeds model limits ({len(context)} chars > {max_chars} chars). Truncating.")
@@ -154,8 +154,27 @@ async def blast_radius_node(state: AgentState) -> Dict[str, Any]:
     messages = [
         SystemMessage(content=IMPACT_PROMPT),
         *state.get("messages", []),
-        SystemMessage(content=f"{context}\n\nCRITICAL: You MUST start your response with a <think> block. Inside the <think> block, you MUST write out your analysis as a structured bulleted list of at least 3 sub-points before closing with </think> and providing your final answer. Do NOT output an empty think block or an unstructured paragraph!")
+        SystemMessage(content=f"{context}\n\nOUTPUT RULE: Start directly with your clean, structured Markdown blast-radius analysis. Do NOT output <think>, <thinking>, or internal reasoning.")
     ]
 
     response = await llm.ainvoke(messages, config={"tags": ["final_answer"]})
+    trace_steps = [
+        {
+            "title": "Target extracted",
+            "summary": f"Analyzing {target_raw_func if is_specific_func else 'all symbols'} in {clean_target_file}",
+            "details": [f"Matched graph paths: {', '.join(sorted(matched_full_paths)) or clean_target_file}"],
+        },
+        {
+            "title": "Dependency impact traversed",
+            "summary": f"{len(callers)} direct caller(s), {len(import_dependents)} importing file(s)",
+            "details": [
+                *(f"Caller: {c['file_path']}#{c['name']}" for c in callers[:10]),
+                *(f"Imported by: {fp}" for fp in import_dependents[:10]),
+            ],
+        },
+    ]
+    sources_list = [{"file_path": fp} for fp in list(dict.fromkeys([*sorted(matched_full_paths), *import_dependents]))[:15]]
+    if hasattr(response, "additional_kwargs"):
+        response.additional_kwargs["sources"] = sources_list
+        response.additional_kwargs["trace_steps"] = trace_steps
     return {"messages": [response]}

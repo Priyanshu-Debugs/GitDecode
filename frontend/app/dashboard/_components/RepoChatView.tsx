@@ -12,6 +12,8 @@ import {
 } from "lucide-react";
 import type { ChatMessage } from "@/app/lib/api";
 import { ChatMarkdown, parseThinkBlocks } from "@/components/ui/ChatMarkdown";
+import { code as shikiCodePlugin } from "@streamdown/code";
+import type { BundledLanguage } from "shiki";
 import {
   ChainOfThought,
   ChainOfThoughtHeader,
@@ -45,6 +47,91 @@ interface RepoChatViewProps {
   fileName: string;
   fileContent: string | null;
   fileLoading: boolean;
+}
+
+const EXT_TO_LANG: Record<string, BundledLanguage> = {
+  py: "python",
+  pyi: "python",
+  ts: "typescript",
+  tsx: "tsx",
+  js: "javascript",
+  jsx: "jsx",
+  mjs: "javascript",
+  cjs: "javascript",
+  json: "json",
+  yml: "yaml",
+  yaml: "yaml",
+  toml: "toml",
+  md: "markdown",
+  sql: "sql",
+  sh: "bash",
+  css: "css",
+  scss: "scss",
+  html: "html",
+  go: "go",
+  rs: "rust",
+  java: "java",
+  kt: "kotlin",
+  rb: "ruby",
+  php: "php",
+  swift: "swift",
+  c: "c",
+  cpp: "cpp",
+  h: "c",
+  hpp: "cpp",
+  dockerfile: "dockerfile",
+};
+
+function HighlightedSourceCode({ fileName, content }: { fileName: string; content: string }) {
+  const [tokens, setTokens] = useState<Array<Array<{ content: string; color?: string }>> | null>(null);
+  const ext = (fileName.split(".").pop() || "").toLowerCase();
+  const base = (fileName.split("/").pop() || "").toLowerCase();
+  const lang: BundledLanguage | null =
+    base === "dockerfile" ? "dockerfile" : EXT_TO_LANG[ext] ?? null;
+
+  useEffect(() => {
+    let active = true;
+    setTokens(null);
+    if (!content || !lang || !shikiCodePlugin.supportsLanguage(lang)) return;
+    const res = shikiCodePlugin.highlight(
+      { code: content, language: lang, themes: ["github-light", "github-light"] },
+      (asyncResult) => {
+        if (active && asyncResult?.tokens) setTokens(asyncResult.tokens);
+      }
+    );
+    if (res?.tokens) setTokens(res.tokens);
+    return () => {
+      active = false;
+    };
+  }, [content, lang]);
+
+  const lines = content.split(/\r?\n/);
+
+  return (
+    <pre className="font-mono text-[12px] leading-[1.65] text-[var(--text-primary)]">
+      <code>
+        {lines.map((line, idx) => {
+          const lineTokens = tokens?.[idx];
+          return (
+            <div key={idx} className="flex min-w-max hover:bg-[var(--bg-subtle)]/70">
+              <span className="mr-4 inline-block w-10 shrink-0 select-none text-right text-[11px] text-[var(--text-tertiary)] tabular-nums">
+                {idx + 1}
+              </span>
+              <span className="flex-1 whitespace-pre">
+                {lineTokens
+                  ? lineTokens.map((tok, tIdx) => (
+                      <span key={tIdx} style={tok.color ? { color: tok.color } : undefined}>
+                        {tok.content}
+                      </span>
+                    ))
+                  : line || " "}
+              </span>
+            </div>
+          );
+        })}
+      </code>
+    </pre>
+  );
 }
 
 export function RepoChatView({
@@ -142,10 +229,12 @@ export function RepoChatView({
               </div>
             </div>
           ) : (
-            messages.map((msg) => {
+            messages.map((msg, msgIdx) => {
               const isUser = msg.role === "user";
               const copied = copiedIds.has(msg.message_id);
               const fb = feedbackState[msg.message_id];
+              const isLastMessage = msgIdx === messages.length - 1;
+              const isStreamingMsg = sending && isLastMessage && !isUser;
 
               if (isUser) {
                 return (
@@ -159,6 +248,14 @@ export function RepoChatView({
 
               const parsed = parseThinkBlocks(msg.content || "");
               const displayContent = parsed.content;
+              const traceSteps = msg.trace || [];
+              const sourceFilePaths = (msg.sources || [])
+                .map((src: any) =>
+                  typeof src === "string"
+                    ? src
+                    : src.file_path || src.path || src.file || ""
+                )
+                .filter(Boolean);
               const inlineSteps = parsed.thoughts.flatMap((block) => {
                 const lines = block
                   .split(/\r?\n/)
@@ -175,42 +272,70 @@ export function RepoChatView({
                 }
                 return [block];
               });
-              const allThoughts = [...(msg.thinking || []), ...inlineSteps];
+              const legacyThoughts = [...(msg.thinking || []), ...inlineSteps];
+              const hasActiveTrace =
+                isStreamingMsg ||
+                parsed.isThinking ||
+                traceSteps.some((s) => s.status === "active");
+              const totalStepCount =
+                traceSteps.length > 0 ? traceSteps.length : legacyThoughts.length;
+              const totalMs = traceSteps.reduce(
+                (acc, s) => acc + (typeof s.duration_ms === "number" ? s.duration_ms : 0),
+                0
+              );
 
               return (
                 <article
                   key={msg.message_id}
                   className="group flex flex-col gap-3 border-b border-[var(--border-subtle)] pb-6 last:border-b-0"
                 >
-                  {allThoughts.length > 0 && (
-                    <ChainOfThought defaultOpen={false}>
-                      <ChainOfThoughtHeader className="text-[12px] text-[var(--text-tertiary)]">
-                        {parsed.isThinking
-                          ? `Thinking… (${allThoughts.length} ${allThoughts.length === 1 ? "step" : "steps"})`
-                          : `Reasoning trace (${allThoughts.length} ${allThoughts.length === 1 ? "step" : "steps"})`}
+                  {totalStepCount > 0 && (
+                    <ChainOfThought defaultOpen={isStreamingMsg && !displayContent}>
+                      <ChainOfThoughtHeader>
+                        {hasActiveTrace
+                          ? `Thinking… (${totalStepCount} ${totalStepCount === 1 ? "step" : "steps"})`
+                          : `Reasoning trace (${totalStepCount} ${totalStepCount === 1 ? "step" : "steps"}${totalMs > 0 ? ` · ${(totalMs / 1000).toFixed(1)}s` : ""})`}
                       </ChainOfThoughtHeader>
                       <ChainOfThoughtContent>
-                        {allThoughts.map((step, idx) => (
-                          <ChainOfThoughtStep
-                            key={`${idx}-${step.slice(0, 12)}`}
-                            label={step}
-                            status={
-                              parsed.isThinking && idx === allThoughts.length - 1
-                                ? "active"
-                                : "complete"
-                            }
-                          />
-                        ))}
+                        {traceSteps.length > 0
+                          ? traceSteps.map((step) => (
+                              <ChainOfThoughtStep
+                                key={step.id}
+                                label={step.title}
+                                description={step.summary}
+                                status={step.status || "complete"}
+                                durationMs={step.duration_ms}
+                                details={step.details}
+                                substeps={step.substeps}
+                                defaultExpanded={step.status === "active"}
+                              />
+                            ))
+                          : legacyThoughts.map((step, idx) => (
+                              <ChainOfThoughtStep
+                                key={`${idx}-${step.slice(0, 12)}`}
+                                label={step}
+                                status={
+                                  parsed.isThinking && idx === legacyThoughts.length - 1
+                                    ? "active"
+                                    : "complete"
+                                }
+                              />
+                            ))}
                       </ChainOfThoughtContent>
                     </ChainOfThought>
                   )}
 
                   {displayContent ? (
-                    <ChatMarkdown content={displayContent} />
+                    <ChatMarkdown
+                      content={displayContent}
+                      sourceFiles={sourceFilePaths}
+                      onOpenFile={onOpenFile}
+                      isStreaming={isStreamingMsg}
+                    />
                   ) : (
                     <div className="inline-flex items-center gap-2 text-[13px] text-[var(--text-tertiary)]">
                       <Loader2 className="size-3.5 animate-spin text-[var(--accent)]" aria-hidden="true" />
-                      {parsed.isThinking ? "Thinking…" : "Traversing AST graph…"}
+                      {parsed.isThinking ? "Thinking…" : "Analyzing repository context…"}
                     </div>
                   )}
 
@@ -303,13 +428,32 @@ export function RepoChatView({
 
       {/* Source File Drawer */}
       <Sheet open={fileViewerOpen} onOpenChange={onFileViewerOpenChange}>
-        <SheetContent side="right" className="w-[min(560px,94vw)] p-0">
-          <SheetHeader>
+        <SheetContent side="right" className="w-[min(640px,95vw)] p-0">
+          <SheetHeader className="flex flex-row items-center justify-between gap-2 border-b border-[var(--border-subtle)] pr-12">
             <SheetTitle className="truncate font-mono text-[13px]">
               {fileName || "Source file"}
             </SheetTitle>
+            {fileContent && (
+              <button
+                type="button"
+                onClick={() => handleCopy("file-drawer", fileContent)}
+                className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+              >
+                {copiedIds.has("file-drawer") ? (
+                  <>
+                    <Check className="size-3 text-[var(--status-success)]" aria-hidden="true" />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="size-3" aria-hidden="true" />
+                    Copy file
+                  </>
+                )}
+              </button>
+            )}
           </SheetHeader>
-          <div className="flex-1 overflow-auto bg-[#F8F9FA] p-4">
+          <div className="flex-1 overflow-auto bg-[#FFFFFF] p-4">
             {fileLoading ? (
               <div className="flex flex-col gap-2">
                 <Skeleton className="h-4 w-[70%]" />
@@ -317,10 +461,12 @@ export function RepoChatView({
                 <Skeleton className="h-4 w-[65%]" />
                 <Skeleton className="h-4 w-[82%]" />
               </div>
+            ) : fileContent ? (
+              <HighlightedSourceCode fileName={fileName} content={fileContent} />
             ) : (
-              <pre className="font-mono text-[12px] leading-[1.65] text-[var(--text-primary)]">
-                <code>{fileContent || "Unable to load source file content."}</code>
-              </pre>
+              <p className="text-[13px] text-[var(--text-tertiary)]">
+                Unable to load source file content.
+              </p>
             )}
           </div>
         </SheetContent>

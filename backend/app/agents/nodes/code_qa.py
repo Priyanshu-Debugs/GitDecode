@@ -140,15 +140,17 @@ async def code_qa_node(state: AgentState) -> Dict[str, Any]:
                 f"{commit_info_str}"
                 f"PRIMARY FILES (start your answer here):\n{target_files_str}\n\n"
                 f"FOCUS DIRECTIVE:\n"
-                f"1. Your answer must be PRIMARILY about the PRIMARY FILES listed above.\n"
+                f"1. Ground your answer primarily in the PRIMARY FILES listed above.\n"
                 f"2. If the question asks about impact, dependencies, callers, or 'what breaks if I change X' — "
-                f"you MUST look up and reference any other files in the cached codebase that import or call these files. "
+                f"look up and reference any other files in the cached codebase that import or call these files. "
                 f"Listing those dependents IS the correct answer for such questions.\n"
-                f"3. Do NOT volunteer unrelated files or summarise the whole codebase.\n"
-                f"4. Always cite specific file paths and line numbers.\n\n"
+                f"3. Do NOT volunteer unrelated files or summarize the whole codebase unless asked.\n"
+                f"4. Explain what is happening clearly and proportionally to the file size and question "
+                f"(role/purpose, execution or data flow, key functions/classes/routes, inputs/outputs, and edge cases).\n"
+                f"5. Cite exact file paths and symbol names for every technical claim (only state line numbers if explicitly present).\n\n"
                 f"Recent conversation (for context only):\n{history_text}\n"
                 f"User Question: {user_query}\n\n"
-                f"CRITICAL: You MUST start your response with a <think> block. Inside the <think> block, you MUST write out your analysis as a structured bulleted list of at least 3 sub-points before closing with </think> and providing your final answer. Do NOT output an empty think block or an unstructured paragraph!"
+                f"OUTPUT RULE: Start directly with your clean, well-structured Markdown answer. Do NOT output <think>, <thinking>, or internal reasoning."
             )
             
             # Run the synchronous API call in an async thread to prevent blocking
@@ -162,27 +164,38 @@ async def code_qa_node(state: AgentState) -> Dict[str, Any]:
                 )
                 
             response = await asyncio.to_thread(call_gemini)
+            response_text = response.text or ""
             sources_list = [{"file_path": f} for f in list(depth_1)]
-            return {"messages": [AIMessage(content=response.text, additional_kwargs={"sources": sources_list})]}
+            trace_steps = [
+                {
+                    "title": "AST Router selected target files",
+                    "summary": f"{len(target_files)} primary file(s), {len(depth_1)} depth-1, {len(depth_2)} depth-2 neighbors",
+                    "details": [*(f"Primary: {f}" for f in target_files[:15])],
+                },
+                {
+                    "title": "Context cache hit",
+                    "summary": f"Queried Gemini cache ({cache_model}) with full repository context",
+                    "details": [f"Cache: {cache_name}"],
+                },
+            ]
+            return {
+                "messages": [
+                    AIMessage(
+                        content=response_text,
+                        additional_kwargs={"sources": sources_list, "trace_steps": trace_steps},
+                    )
+                ]
+            }
         except Exception as e:
             logger.exception("Failed to query Gemini using Context Cache, falling back to full context payload: %s", str(e))
 
     # Fallback/Default path (non-Google provider, no cache or cache call failed)
     logger.info("Caching not used. Running standard full context query.")
     
-    # NEW: Truncate context if necessary to fit context window
-    context_window = state.get("llm_config", {}).get("context_window", 1_000_000)
-    max_chars = int(context_window * 3) # Approx 1 token = 4 chars, reserving ~25% for safety
-    
-    if len(dynamic_context) > max_chars:
-        logger.warning(f"Context exceeds model limits ({len(dynamic_context)} chars > {max_chars} chars). Truncating.")
-        # Rebuild context without depth 2
-        dynamic_context = router.build_hybrid_context(depth_1, set(), file_contents_map, graph_data)
-        
-        # If still too big, truncate the string itself
-        if len(dynamic_context) > max_chars:
-            dynamic_context = dynamic_context[:max_chars - 100] + "\n\n[CONTEXT TRUNCATED TO FIT MODEL LIMITS]"
-            
+    # Respect model context window safely (handle llm_config=None)
+    context_window = (state.get("llm_config") or {}).get("context_window", 1_000_000)
+    max_chars = int(context_window * 3)  # Approx 1 token = 4 chars, reserving ~25% for safety
+
     # Separate the user's exact target files from their graph neighbors
     # so the model has a clear hierarchy and doesn't treat neighbors as primary.
     target_files_set = set(target_files)
@@ -210,6 +223,19 @@ async def code_qa_node(state: AgentState) -> Dict[str, Any]:
     primary_context = "\n".join(primary_context_parts)
     supporting_context = "\n".join(supporting_context_parts)
 
+    if len(primary_context) + len(supporting_context) > max_chars:
+        logger.warning(
+            "Context exceeds model limits (%d chars > %d chars). Truncating supporting context first.",
+            len(primary_context) + len(supporting_context),
+            max_chars,
+        )
+        remaining_for_supporting = max(0, max_chars - len(primary_context) - 200)
+        if remaining_for_supporting == 0:
+            supporting_context = "[SUPPORTING CONTEXT OMITTED TO FIT MODEL LIMITS]"
+            primary_context = primary_context[:max(0, max_chars - 200)] + "\n\n[CONTEXT TRUNCATED TO FIT MODEL LIMITS]"
+        else:
+            supporting_context = supporting_context[:remaining_for_supporting] + "\n\n[SUPPORTING CONTEXT TRUNCATED TO FIT MODEL LIMITS]"
+
     target_files_str = "\n".join(f"- {f}" for f in target_files)
     messages = [
         SystemMessage(content=CODE_QA_PROMPT),
@@ -222,11 +248,13 @@ async def code_qa_node(state: AgentState) -> Dict[str, Any]:
             f"2. For questions about impact, 'what breaks if I change X', callers, or dependents — "
             f"you MUST reference the SUPPORTING CONTEXT files that import or call the primary files. "
             f"Naming those files and their usage IS the correct answer.\n"
-            f"3. Do NOT summarise or explain files from SUPPORTING CONTEXT unless the user asked about them specifically.\n"
-            f"4. Cite exact file paths and line numbers for every technical claim.\n\n"
+            f"3. Do NOT summarize or explain unrelated files from SUPPORTING CONTEXT unless the user asked about them specifically.\n"
+            f"4. Explain what is happening clearly and proportionally to the file size and question "
+            f"(role/purpose, execution or data flow, key functions/classes/routes, inputs/outputs, and edge cases).\n"
+            f"5. Cite exact file paths and symbol names for every technical claim (only state line numbers if explicitly present).\n\n"
             f"{primary_context}\n\n"
             f"{supporting_context}\n\n"
-            f"CRITICAL: You MUST start your response with a <think> block. Inside the <think> block, you MUST write out your analysis as a structured bulleted list of at least 3 sub-points before closing with </think> and providing your final answer. Do NOT output an empty think block or an unstructured paragraph!"
+            f"OUTPUT RULE: Start directly with your clean, well-structured Markdown answer. Do NOT output <think>, <thinking>, or internal reasoning."
         )),
     ]
     try:
@@ -238,6 +266,22 @@ async def code_qa_node(state: AgentState) -> Dict[str, Any]:
         response = AIMessage(content=error_msg)
         
     sources_list = [{"file_path": f} for f in list(depth_1)]
+    trace_steps = [
+        {
+            "title": "AST Router selected target files",
+            "summary": f"{len(target_files)} primary file(s) identified",
+            "details": [*(f"Primary: {f}" for f in target_files[:15])],
+        },
+        {
+            "title": "Dependency graph walk",
+            "summary": f"Loaded {len(depth_1)} full-text file(s) (depth 0–1) and mapped {len(depth_2)} depth-2 neighbor(s)",
+            "details": [
+                *(f"Neighbor: {f}" for f in sorted(neighbor_files)[:12]),
+                *([f"... and {len(neighbor_files) - 12} more neighbors"] if len(neighbor_files) > 12 else []),
+            ],
+        },
+    ]
     if hasattr(response, "additional_kwargs"):
         response.additional_kwargs["sources"] = sources_list
+        response.additional_kwargs["trace_steps"] = trace_steps
     return {"messages": [response]}

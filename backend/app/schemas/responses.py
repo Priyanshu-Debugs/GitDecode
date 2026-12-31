@@ -54,6 +54,26 @@ class RepoSyncResponse(BaseModel):
     queued_at: datetime
 
 
+class TraceSubStep(BaseModel):
+    """A nested reasoning/execution detail shown inside a trace step."""
+
+    title: str
+    summary: str = ""
+    details: list[str] = Field(default_factory=list)
+
+
+class TraceStep(BaseModel):
+    """A top-level expandable step in the agent pipeline trace."""
+
+    id: str
+    title: str
+    summary: str = ""
+    status: Literal["active", "complete"] = "complete"
+    duration_ms: int | None = None
+    details: list[str] = Field(default_factory=list)
+    substeps: list[TraceSubStep] = Field(default_factory=list)
+
+
 class ChatMessageResponse(BaseModel):
     """A single chat message (sent or received).
 
@@ -64,6 +84,7 @@ class ChatMessageResponse(BaseModel):
         content: The message text content.
         created_at: When the message was created.
         sources: Code references attached to assistant replies.
+        trace: Optional structured reasoning/routing trace steps.
     """
 
     model_config = ConfigDict(from_attributes=True)
@@ -74,6 +95,7 @@ class ChatMessageResponse(BaseModel):
     content: str
     created_at: datetime
     sources: list[CodeSource] = Field(default_factory=list)
+    trace: list[TraceStep] = Field(default_factory=list)
 
 
 class ChatHistoryResponse(BaseModel):

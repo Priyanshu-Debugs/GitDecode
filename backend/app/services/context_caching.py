@@ -9,6 +9,9 @@ from app.db.pg_client import SupabasePGClient
 
 logger = logging.getLogger(__name__)
 
+# Bump when cached system_instruction changes so stale Gemini caches rebuild immediately.
+CACHE_PROMPT_VERSION = 2
+
 class ContextCacheManager:
     """
     Manages Gemini Context Caching for repositories.
@@ -43,7 +46,7 @@ class ContextCacheManager:
         
         parts = [
             f"You are GitDecode, an expert AI software engineer analyzing the '{repo_name}' codebase.",
-            "Always cite file paths and line numbers when answering questions.",
+            "Always cite exact file paths and symbol names when answering questions (only state line numbers if explicitly present).",
             "\n=== REPOSITORY STRUCTURE / FILE TREE ==="
         ]
         
@@ -90,9 +93,10 @@ class ContextCacheManager:
                 logger.warning("Failed to delete Gemini cache %s (may be expired): %s", cache_name, exc)
 
         # Always clear the metadata from DB stats so get_or_create_cache rebuilds
-        if "cache_name" in stats or "cache_expires_at" in stats:
+        if "cache_name" in stats or "cache_expires_at" in stats or "cache_prompt_version" in stats:
             stats.pop("cache_name", None)
             stats.pop("cache_expires_at", None)
+            stats.pop("cache_prompt_version", None)
             try:
                 await self.pg_client.save_repo_graph(
                     repo_id=repo_id,
@@ -128,9 +132,10 @@ class ContextCacheManager:
         stats = graph_record.get("stats", {})
         cache_name = stats.get("cache_name")
         cache_expires_at_str = stats.get("cache_expires_at")
+        cache_prompt_version = stats.get("cache_prompt_version")
         
-        # 2. Check if existing cache is still valid
-        if cache_name and cache_expires_at_str:
+        # 2. Check if existing cache is still valid and matches the current prompt version
+        if cache_name and cache_expires_at_str and cache_prompt_version == CACHE_PROMPT_VERSION:
             try:
                 # Expiration from google-genai can be string like "2026-07-15T18:00:40Z" or datetime
                 clean_time = cache_expires_at_str.replace("Z", "+00:00")
@@ -141,6 +146,16 @@ class ContextCacheManager:
                     return cache_name
             except Exception as e:
                 logger.error("Failed to parse cache expiration timestamp: %s", str(e))
+        elif cache_name and cache_prompt_version != CACHE_PROMPT_VERSION:
+            logger.info(
+                "Existing cache %s has outdated prompt version (%s != %s); invalidating.",
+                cache_name,
+                cache_prompt_version,
+                CACHE_PROMPT_VERSION,
+            )
+            await self.invalidate_cache(repo_id, user_id)
+            graph_record = await self.pg_client.get_repo_graph(repo_id, user_id) or graph_record
+            stats = graph_record.get("stats", {})
 
         # 3. Cache does not exist or is expired. Load codebase files to rebuild cache.
         logger.info("No active cache found for repo %s. Attempting to create one...", repo_id)
@@ -179,10 +194,12 @@ class ContextCacheManager:
                 model=model_endpoint,
                 config=types.CreateCachedContentConfig(
                     system_instruction=(
-                        "You are an expert AI software engineer analyzing a codebase. "
-                        "CRITICAL INSTRUCTION: For EVERY single question you answer, you MUST start your response with a <think> block detailing your step-by-step reasoning. "
-                        "Inside the <think> block, you must write out your analysis as a structured bulleted list of at least 3 sub-points before closing with </think> and providing your final answer. "
-                        "Do NOT output an empty think block or an unstructured paragraph. Do NOT skip this step."
+                        "You are GitDecode, an expert AI software engineer analyzing a repository codebase. "
+                        "Provide accurate, grounded, well-structured answers sized proportionally to the file and question: "
+                        "concise and complete for targeted questions, and clear end-to-end walkthroughs (role, execution flow, "
+                        "key functions/classes, and interactions) for broader file or feature questions. "
+                        "Cite exact file paths and symbol names grounded in the repository. "
+                        "Do NOT output <think>, <thinking>, <thought>, or <reasoning> tags, internal chain-of-thought, or self-narration."
                     ),
                     contents=[formatted_content],
                     ttl="3600s",
@@ -195,6 +212,7 @@ class ContextCacheManager:
             # 6. Save cache metadata back to PostgreSQL stats
             stats["cache_name"] = cache.name
             stats["cache_expires_at"] = expires_at_str
+            stats["cache_prompt_version"] = CACHE_PROMPT_VERSION
             await self.pg_client.save_repo_graph(
                 repo_id=repo_id,
                 user_id=user_id,
