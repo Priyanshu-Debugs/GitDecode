@@ -4,6 +4,7 @@ from langchain_core.messages import SystemMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
 from ..state import AgentState
 from ..prompts import VISUALIZER_PROMPT
+from ..trace_utils import emit_trace
 from app.api.dependencies import get_pg
 
 from app.services.llm_factory import resolve_llm_from_state
@@ -18,13 +19,28 @@ async def visualizer_node(state: AgentState) -> Dict[str, Any]:
     llm = resolve_llm_from_state(state)
     
     # 1. Fetch JSON dependency graph
+    await emit_trace(
+        "graph_load",
+        "Reading import dependency graph",
+        "Loading repository module relationships…",
+        status="active",
+    )
     graph = await pg_client.get_repo_graph(state["repo_id"], state["user_id"])
     if not graph or not graph.get("graph_data"):
+        await emit_trace("graph_load", "Reading import dependency graph", "No graph data found", status="complete")
         return {"messages": [SystemMessage(content="graph TD\n  Start[Codebase not synced] --> End[Sync repository to visualize]")]}
 
     graph_data = graph["graph_data"]
     nodes = graph_data.get("nodes", [])
     edges = graph_data.get("edges", [])
+    file_count = sum(1 for n in nodes if n.get("type") == "file")
+    edge_count = sum(1 for e in edges if e.get("type") == "IMPORTS")
+    await emit_trace(
+        "graph_load",
+        "Loaded import dependency graph",
+        f"{file_count} file node(s) · {edge_count} IMPORTS edge(s)",
+        status="complete",
+    )
 
     # Format the graph data to pass as context (specifically file nodes and IMPORTS edges)
     context = "Repository Dependency Graph:\nNodes:\n"
@@ -50,9 +66,13 @@ async def visualizer_node(state: AgentState) -> Dict[str, Any]:
         SystemMessage(content=f"Context:\n{context}\n\nOUTPUT RULE: Output ONLY the single ```mermaid ... ``` code block. Do NOT output <think>, <thinking>, internal reasoning, or conversational text.")
     ]
     
+    await emit_trace(
+        "synthesis",
+        "Generating Mermaid diagram",
+        "Mapping module dependencies into clean visual syntax…",
+        status="active",
+    )
     response = await llm.ainvoke(messages, config={"tags": ["final_answer"]})
-    file_count = sum(1 for n in nodes if n.get("type") == "file")
-    edge_count = sum(1 for e in edges if e.get("type") == "IMPORTS")
     trace_steps = [
         {
             "title": "Graph loaded for diagram",

@@ -299,7 +299,7 @@ async def stream_message(
             content=request.message,
         )
 
-        yield f"data: {json.dumps({'type': 'user_message_id', 'content': user_msg['id']})}\n\n"
+        yield f"data: {json.dumps({'type': 'user_message_id', 'content': user_msg['id'], 'session_id': session_id})}\n\n"
 
         yield f"data: {json.dumps({'type': 'thought', 'content': 'Analyzing query...'})}\n\n"
 
@@ -349,7 +349,27 @@ async def stream_message(
                 kind = event.get("event")
                 name = event.get("name")
 
-                if kind == "on_chat_model_stream":
+                if kind == "on_custom_event":
+                    if name == "gitdecode_trace":
+                        custom_step = event.get("data")
+                        if isinstance(custom_step, dict) and custom_step.get("id"):
+                            step_id = str(custom_step["id"])
+                            if custom_step.get("status") == "active":
+                                step_started_at[step_id] = time.perf_counter()
+                            elif custom_step.get("duration_ms") is None and step_id in step_started_at:
+                                custom_step = {
+                                    **custom_step,
+                                    "duration_ms": int((time.perf_counter() - step_started_at[step_id]) * 1000),
+                                }
+                            _upsert_trace(custom_step)
+                            yield f"data: {json.dumps({'type': 'trace', 'content': custom_step})}\n\n"
+                    elif name == "gitdecode_sources":
+                        custom_sources = event.get("data")
+                        if isinstance(custom_sources, list):
+                            final_sources = custom_sources
+                            yield f"data: {json.dumps({'type': 'sources', 'content': final_sources})}\n\n"
+
+                elif kind == "on_chat_model_stream":
                     if "final_answer" in event.get("tags", []):
                         chunk = event["data"].get("chunk")
                         if chunk and hasattr(chunk, "content"):
@@ -358,6 +378,16 @@ async def stream_message(
                                 saw_stream_chunks = True
                                 clean_chunk = think_filter.feed(visible)
                                 if clean_chunk:
+                                    if not streamed_tokens:
+                                        # Mark any still-active synthesis step nicely once tokens start flowing
+                                        for existing in list(trace_steps):
+                                            if existing.get("id") == "synthesis" and existing.get("status") == "active":
+                                                updated = {
+                                                    **existing,
+                                                    "summary": "Streaming cited response…",
+                                                }
+                                                _upsert_trace(updated)
+                                                yield f"data: {json.dumps({'type': 'trace', 'content': updated})}\n\n"
                                     streamed_tokens = True
                                     yield f"data: {json.dumps({'type': 'token', 'content': clean_chunk})}\n\n"
                                     final_response_text += clean_chunk
@@ -368,16 +398,6 @@ async def stream_message(
                         yield f"data: {json.dumps({'type': 'thought', 'content': 'Loading context...'})}\n\n"
                     elif name in ["QA", "VISUALIZE", "IMPACT", "GUARDRAIL", "REPO_SUMMARY"]:
                         step_started_at["engine"] = time.perf_counter()
-                        engine_start = {
-                            "id": "engine",
-                            "title": f"{name} agent",
-                            "summary": "Loading relevant codebase context and generating answer...",
-                            "status": "active",
-                            "details": [],
-                            "substeps": [],
-                        }
-                        _upsert_trace(engine_start)
-                        yield f"data: {json.dumps({'type': 'trace', 'content': engine_start})}\n\n"
                 
                 elif kind == "on_chain_end":
                     if name == "supervisor":
@@ -415,7 +435,7 @@ async def stream_message(
                             
                             # Extract Sources & Node Substeps
                             if hasattr(last_msg, "additional_kwargs"):
-                                if "sources" in last_msg.additional_kwargs:
+                                if "sources" in last_msg.additional_kwargs and not final_sources:
                                     final_sources = last_msg.additional_kwargs["sources"]
                                     yield f"data: {json.dumps({'type': 'sources', 'content': final_sources})}\n\n"
                                 if "trace_steps" in last_msg.additional_kwargs:
@@ -426,17 +446,38 @@ async def stream_message(
                                 raw_content = last_msg.content if hasattr(last_msg, "content") else last_msg
                                 final_response_text = _strip_leading_think_blocks(_extract_visible_text(raw_content))
 
-                        engine_done = {
-                            "id": "engine",
-                            "title": f"{name} agent",
-                            "summary": f"Completed in {dur_ms / 1000:.1f}s" + (f" · {len(final_sources)} source(s)" if final_sources else ""),
-                            "status": "complete",
-                            "duration_ms": dur_ms,
-                            "details": [f"Engine: {name}", f"Referenced sources: {len(final_sources)}"],
-                            "substeps": substeps,
-                        }
-                        _upsert_trace(engine_done)
-                        yield f"data: {json.dumps({'type': 'trace', 'content': engine_done})}\n\n"
+                        # Complete any active real-time sub-steps cleanly
+                        for idx, existing in enumerate(trace_steps):
+                            if existing.get("status") == "active":
+                                eid = str(existing.get("id", ""))
+                                edur = int((time.perf_counter() - step_started_at.get(eid, step_started_at.get("engine", time.perf_counter()))) * 1000)
+                                completed_step = {
+                                    **existing,
+                                    "status": "complete",
+                                    "duration_ms": existing.get("duration_ms") or edur,
+                                    "summary": (
+                                        f"Completed in {edur / 1000:.1f}s"
+                                        if eid == "synthesis"
+                                        else existing.get("summary", "Done")
+                                    ),
+                                }
+                                trace_steps[idx] = completed_step
+                                yield f"data: {json.dumps({'type': 'trace', 'content': completed_step})}\n\n"
+
+                        # Only append coarse fallback step if node didn't emit granular custom trace steps
+                        has_granular = any(s.get("id") not in ("supervisor", "engine") for s in trace_steps)
+                        if not has_granular:
+                            engine_done = {
+                                "id": "engine",
+                                "title": f"{name} agent",
+                                "summary": f"Completed in {dur_ms / 1000:.1f}s" + (f" · {len(final_sources)} source(s)" if final_sources else ""),
+                                "status": "complete",
+                                "duration_ms": dur_ms,
+                                "details": [f"Engine: {name}", f"Referenced sources: {len(final_sources)}"],
+                                "substeps": substeps,
+                            }
+                            _upsert_trace(engine_done)
+                            yield f"data: {json.dumps({'type': 'trace', 'content': engine_done})}\n\n"
                         yield f"data: {json.dumps({'type': 'thought', 'content': f'Generated insights from {name} engine.'})}\n\n"
             if saw_stream_chunks:
                 tail = think_filter.finish()
@@ -489,6 +530,10 @@ async def get_history(
         session_id=str(session_id),
         user_id=user.id,
     )
+    assistant_ids = [
+        str(m["id"]) for m in messages if m.get("role") == "assistant" and m.get("id")
+    ]
+    feedback_map = await pg.get_user_feedback_map(user.id, assistant_ids)
 
     return ChatHistoryResponse(
         session_id=session_id,
@@ -506,6 +551,7 @@ async def get_history(
                 created_at=msg["created_at"],
                 sources=msg.get("sources", []),
                 trace=msg.get("trace") or [],
+                feedback=feedback_map.get(str(msg["id"])),
             )
             for msg in messages
         ],

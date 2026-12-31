@@ -660,25 +660,34 @@ class SupabasePGClient:
         """
         response = (
             self._client.table("chat_messages")
-            .select("session_id, created_at")
+            .select("session_id, role, content, created_at")
             .eq("user_id", user_id)
             .eq("repo_id", repo_id)
             .order("created_at", desc=True)
             .execute()
         )
 
-        # Deduplicate sessions client-side (PostgREST doesn't support DISTINCT ON)
-        seen: set[str] = set()
-        sessions: list[dict[str, Any]] = []
+        # Deduplicate sessions client-side and capture first user message as thread title
+        session_map: dict[str, dict[str, Any]] = {}
+        order: list[str] = []
         for row in response.data:
             sid = row["session_id"]
-            if sid not in seen:
-                seen.add(sid)
-                sessions.append(
-                    {"session_id": sid, "latest_at": row["created_at"]}
-                )
+            if sid not in session_map:
+                session_map[sid] = {
+                    "session_id": sid,
+                    "latest_at": row["created_at"],
+                    "title": None,
+                }
+                order.append(sid)
+            if row.get("role") == "user" and row.get("content"):
+                snippet = " ".join(str(row["content"]).strip().split())
+                if snippet:
+                    # Rows arrive newest-first, so overwriting retains the earliest user prompt as title
+                    session_map[sid]["title"] = (
+                        snippet[:56] + "…" if len(snippet) > 56 else snippet
+                    )
 
-        return sessions
+        return [session_map[sid] for sid in order]
 
     async def insert_chat_feedback(
         self,
@@ -686,16 +695,29 @@ class SupabasePGClient:
         message_id: str,
         feedback_type: str,
     ) -> dict[str, Any]:
-        """Insert user feedback for a chat message.
+        """Insert or replace user feedback for a chat message.
 
         Args:
             user_id: The owner's user UUID.
             message_id: The chat message UUID.
-            feedback_type: Feedback string (e.g. 'thumbs_up', 'thumbs_down', 'regenerate', 'copy').
+            feedback_type: Feedback string ('thumbs_up', 'thumbs_down', 'regenerate', 'copy').
 
         Returns:
             The inserted feedback row.
         """
+        if feedback_type in ("thumbs_up", "thumbs_down"):
+            try:
+                (
+                    self._client.table("chat_feedback")
+                    .delete()
+                    .eq("user_id", user_id)
+                    .eq("message_id", message_id)
+                    .in_("feedback_type", ["thumbs_up", "thumbs_down"])
+                    .execute()
+                )
+            except Exception as e:
+                logger.debug("Could not clear prior feedback for %s: %s", message_id, e)
+
         response = (
             self._client.table("chat_feedback")
             .insert(
@@ -710,6 +732,33 @@ class SupabasePGClient:
         row = response.data[0]
         logger.info("Inserted %s feedback for message %s by user %s", feedback_type, message_id, user_id)
         return row
+
+    async def get_user_feedback_map(
+        self,
+        user_id: str,
+        message_ids: list[str],
+    ) -> dict[str, str]:
+        """Return latest thumbs_up/thumbs_down feedback keyed by message_id."""
+        if not message_ids:
+            return {}
+        try:
+            response = (
+                self._client.table("chat_feedback")
+                .select("message_id, feedback_type, created_at")
+                .eq("user_id", user_id)
+                .in_("message_id", message_ids)
+                .in_("feedback_type", ["thumbs_up", "thumbs_down"])
+                .order("created_at", desc=False)
+                .execute()
+            )
+            return {
+                row["message_id"]: row["feedback_type"]
+                for row in (response.data or [])
+                if row.get("message_id") and row.get("feedback_type")
+            }
+        except Exception as e:
+            logger.debug("Could not load chat feedback map: %s", e)
+            return {}
 
     async def update_repo_diagrams(
         self,

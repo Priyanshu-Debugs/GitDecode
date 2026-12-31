@@ -30,6 +30,7 @@ import {
   getReportRateLimitStatus,
   exportReportPdf,
   uploadLocalRepo,
+  CHAT_SESSIONS_UPDATED_EVENT,
   type RepoItem,
   type DependencyGraph,
   type ChatMessage,
@@ -108,6 +109,7 @@ function DashboardContent() {
     (searchParams.get("tab") as "chat" | "report" | "graph" | "diagrams" | "insights") ||
     "chat";
   const querySessionId = searchParams.get("session_id");
+  const isNewChatRequested = searchParams.get("new") === "1";
   const prefillUrl = searchParams.get("prefill");
 
   // Chat state
@@ -117,6 +119,7 @@ function DashboardContent() {
   const [chatHistoryLoading, setChatHistoryLoading] = useState(true);
   const [feedbackState, setFeedbackState] = useState<Record<string, string>>({});
   const isSubmittingRef = useRef(false);
+  const chatAbortRef = useRef<AbortController | null>(null);
 
   // Source drawer state
   const [fileViewerOpen, setFileViewerOpen] = useState(false);
@@ -275,6 +278,14 @@ function DashboardContent() {
     if (!activeRepoId || activeRepo?.status !== "completed") {
       setMessages([]);
       setChatSessionId(null);
+      setFeedbackState({});
+      setChatHistoryLoading(false);
+      return;
+    }
+    if (isNewChatRequested && !querySessionId) {
+      setMessages([]);
+      setChatSessionId(null);
+      setFeedbackState({});
       setChatHistoryLoading(false);
       return;
     }
@@ -293,6 +304,7 @@ function DashboardContent() {
             : null;
         if (sid !== querySessionId) {
           const next = new URLSearchParams(searchParams.toString());
+          next.delete("new");
           if (sid) next.set("session_id", sid);
           else next.delete("session_id");
           router.replace(`${pathname}?${next.toString()}`, { scroll: false });
@@ -301,20 +313,30 @@ function DashboardContent() {
         if (sid) {
           setChatSessionId(sid);
           getChatHistory(sid, activeRepoId)
-            .then((h) => setMessages(h.messages))
+            .then((h) => {
+              setMessages(h.messages);
+              const restoredFeedback: Record<string, string> = {};
+              h.messages.forEach((m) => {
+                if (m.feedback === "thumbs_up") restoredFeedback[m.message_id] = "up";
+                else if (m.feedback === "thumbs_down") restoredFeedback[m.message_id] = "down";
+              });
+              setFeedbackState(restoredFeedback);
+            })
             .finally(() => setChatHistoryLoading(false));
         } else {
           setMessages([]);
           setChatSessionId(null);
+          setFeedbackState({});
           setChatHistoryLoading(false);
         }
       })
       .catch(() => {
         setMessages([]);
         setChatSessionId(null);
+        setFeedbackState({});
         setChatHistoryLoading(false);
       });
-  }, [activeRepoId, activeRepo?.status, querySessionId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeRepoId, activeRepo?.status, querySessionId, isNewChatRequested]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleCheckUrl = async (url: string) => {
     const trimmed = url.trim();
@@ -449,13 +471,20 @@ function DashboardContent() {
       if (!activeRepoId || !query.trim() || chatLoading || isSubmittingRef.current) return;
       isSubmittingRef.current = true;
       setChatLoading(true);
+      const controller = new AbortController();
+      chatAbortRef.current = controller;
 
+      const trimmedQuery = query.trim();
+      const titleSnippet =
+        trimmedQuery.length > 56 ? `${trimmedQuery.slice(0, 56)}…` : trimmedQuery;
+      const nowIso = new Date().toISOString();
+      const tempUserId = `temp-usr-${Date.now()}`;
       const userMsg: ChatMessage = {
-        message_id: `temp-usr-${Date.now()}`,
+        message_id: tempUserId,
         session_id: chatSessionId || "",
         role: "user",
-        content: query,
-        created_at: new Date().toISOString(),
+        content: trimmedQuery,
+        created_at: nowIso,
         sources: [],
       };
       const tempAssistantId = `temp-ast-${Date.now()}`;
@@ -464,7 +493,7 @@ function DashboardContent() {
         session_id: chatSessionId || "",
         role: "assistant",
         content: "",
-        created_at: new Date().toISOString(),
+        created_at: nowIso,
         sources: [],
         thinking: [],
         trace: [],
@@ -472,14 +501,53 @@ function DashboardContent() {
 
       setMessages((prev) => [...prev, userMsg, assistantMsg]);
       let realId = tempAssistantId;
+      let activeSid = chatSessionId;
+
+      const notifySidebar = (sid: string) => {
+        if (typeof window === "undefined") return;
+        window.dispatchEvent(
+          new CustomEvent(CHAT_SESSIONS_UPDATED_EVENT, {
+            detail: {
+              session_id: sid,
+              repo_id: activeRepoId,
+              latest_at: new Date().toISOString(),
+              title: titleSnippet,
+            },
+          })
+        );
+      };
+
+      const syncSessionUrl = (sid: string) => {
+        if (sid !== querySessionId || isNewChatRequested) {
+          const next = new URLSearchParams(searchParams.toString());
+          next.delete("new");
+          next.set("session_id", sid);
+          router.replace(`${pathname}?${next.toString()}`, { scroll: false });
+        }
+      };
 
       try {
         await streamChatMessage(
           activeRepoId,
-          query,
+          trimmedQuery,
           chatSessionId || undefined,
           (type, content, extra) => {
-            if (type === "message_id" && extra?.session_id) {
+            if (type === "user_message_id") {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.message_id === tempUserId
+                    ? { ...m, message_id: content, session_id: extra?.session_id || m.session_id }
+                    : m
+                )
+              );
+              if (extra?.session_id) {
+                activeSid = extra.session_id;
+                setChatSessionId(extra.session_id);
+                notifySidebar(extra.session_id);
+                syncSessionUrl(extra.session_id);
+              }
+            } else if (type === "message_id" && extra?.session_id) {
+              activeSid = extra.session_id;
               setChatSessionId(extra.session_id);
               realId = content;
               setMessages((prev) =>
@@ -489,11 +557,8 @@ function DashboardContent() {
                     : m
                 )
               );
-              if (!querySessionId || extra.session_id !== querySessionId) {
-                const next = new URLSearchParams(searchParams.toString());
-                next.set("session_id", extra.session_id);
-                router.replace(`${pathname}?${next.toString()}`, { scroll: false });
-              }
+              notifySidebar(extra.session_id);
+              syncSessionUrl(extra.session_id);
             } else if (type === "trace" && content && typeof content === "object") {
               setMessages((prev) =>
                 prev.map((m) => {
@@ -532,36 +597,98 @@ function DashboardContent() {
                 )
               );
             } else if (type === "done") {
+              if (activeSid) notifySidebar(activeSid);
               setChatLoading(false);
               isSubmittingRef.current = false;
+              chatAbortRef.current = null;
             }
           },
-          getActiveLLMConfig()
+          getActiveLLMConfig(),
+          controller.signal
         );
-      } catch {
+      } catch (err: unknown) {
+        const isAbort = err instanceof Error && err.name === "AbortError";
         setMessages((prev) =>
-          prev.map((m) =>
-            m.message_id === tempAssistantId || m.message_id === realId
-              ? {
-                  ...m,
-                  content:
-                    "Could not complete that request. Verify your API key or try again.",
-                }
-              : m
-          )
+          prev.map((m) => {
+            if (m.message_id !== tempAssistantId && m.message_id !== realId) return m;
+            if (isAbort) {
+              return {
+                ...m,
+                content: m.content || "Generation stopped.",
+                trace: (m.trace || []).map((s) =>
+                  s.status === "active" ? { ...s, status: "complete" as const } : s
+                ),
+              };
+            }
+            return {
+              ...m,
+              content:
+                m.content ||
+                "Could not complete that request. Verify your API key or try again.",
+              trace: (m.trace || []).map((s) =>
+                s.status === "active" ? { ...s, status: "complete" as const } : s
+              ),
+            };
+          })
         );
+      } finally {
         setChatLoading(false);
         isSubmittingRef.current = false;
+        chatAbortRef.current = null;
       }
     },
-    [activeRepoId, chatLoading, chatSessionId, getActiveLLMConfig, pathname, querySessionId, router, searchParams]
+    [
+      activeRepoId,
+      chatLoading,
+      chatSessionId,
+      getActiveLLMConfig,
+      isNewChatRequested,
+      pathname,
+      querySessionId,
+      router,
+      searchParams,
+    ]
   );
 
+  const handleStopChat = useCallback(() => {
+    chatAbortRef.current?.abort();
+  }, []);
+
+  const handleNewChat = useCallback(() => {
+    chatAbortRef.current?.abort();
+    setMessages([]);
+    setChatSessionId(null);
+    setFeedbackState({});
+    setChatLoading(false);
+    isSubmittingRef.current = false;
+    const next = new URLSearchParams(searchParams.toString());
+    next.set("tab", "chat");
+    next.delete("session_id");
+    next.set("new", "1");
+    router.push(`${pathname}?${next.toString()}`, { scroll: false });
+  }, [pathname, router, searchParams]);
+
   const handleFeedback = async (msgId: string, type: "up" | "down") => {
+    if (!msgId || msgId.startsWith("temp-") || msgId.startsWith("err-")) {
+      toast({ variant: "info", title: "Wait for the response to finish before rating." });
+      return;
+    }
+    const prev = feedbackState[msgId];
+    const apiType = type === "up" ? "thumbs_up" : "thumbs_down";
+    setFeedbackState((s) => ({ ...s, [msgId]: type }));
     try {
-      await submitChatFeedback(msgId, type);
-      setFeedbackState((prev) => ({ ...prev, [msgId]: type }));
+      await submitChatFeedback(msgId, apiType);
+      toast({
+        variant: "success",
+        title: type === "up" ? "Marked helpful" : "Feedback saved",
+      });
     } catch {
+      setFeedbackState((s) => {
+        const next = { ...s };
+        if (prev) next[msgId] = prev;
+        else delete next[msgId];
+        return next;
+      });
       toast({ variant: "error", title: "Could not save feedback" });
     }
   };
@@ -814,6 +941,8 @@ function DashboardContent() {
             historyLoading={chatHistoryLoading}
             sending={chatLoading}
             onSend={handleSendChat}
+            onStop={handleStopChat}
+            onNewChat={handleNewChat}
             onFeedback={handleFeedback}
             onOpenFile={handleOpenFile}
             feedbackState={feedbackState}

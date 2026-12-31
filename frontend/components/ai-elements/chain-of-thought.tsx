@@ -1,15 +1,8 @@
 "use client";
 
 import { useControllableState } from "@radix-ui/react-use-controllable-state";
-import { Badge } from "@/components/ui/badge";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
-import type { LucideIcon } from "lucide-react";
-import { BrainIcon, ChevronDownIcon, ChevronRightIcon, DotIcon, Loader2Icon, CheckCircle2Icon } from "lucide-react";
+import { ChevronRightIcon } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { createContext, memo, useContext, useMemo, useState } from "react";
 
@@ -53,54 +46,118 @@ export const ChainOfThought = memo(
       prop: open,
     });
 
-    const chainOfThoughtContext = useMemo(
-      () => ({ isOpen, setIsOpen }),
-      [isOpen, setIsOpen]
-    );
+    const ctx = useMemo(() => ({ isOpen, setIsOpen }), [isOpen, setIsOpen]);
 
     return (
-      <ChainOfThoughtContext.Provider value={chainOfThoughtContext}>
-        <Collapsible open={isOpen} onOpenChange={setIsOpen}>
-          <div className={cn("not-prose w-full space-y-2", className)} {...props}>
-            {children}
-          </div>
-        </Collapsible>
+      <ChainOfThoughtContext.Provider value={ctx}>
+        <div className={cn("not-prose w-full", className)} {...props}>
+          {children}
+        </div>
       </ChainOfThoughtContext.Provider>
     );
   }
 );
 
-export type ChainOfThoughtHeaderProps = ComponentProps<
-  typeof CollapsibleTrigger
->;
+export type ChainOfThoughtHeaderProps = ComponentProps<"button"> & {
+  active?: boolean;
+};
 
+/**
+ * Box-free, calm frontier-lab thinking trigger.
+ * Zero glittering/star icons and zero blinking/spinning icons: uses a subtle
+ * left-to-right text shimmer while active and settles to crisp quiet ink.
+ */
 export const ChainOfThoughtHeader = memo(
-  ({ className, children, ...props }: ChainOfThoughtHeaderProps) => {
-    const { isOpen } = useChainOfThought();
+  ({ className, active = false, children, onClick, ...props }: ChainOfThoughtHeaderProps) => {
+    const { isOpen, setIsOpen } = useChainOfThought();
 
     return (
-      <CollapsibleTrigger
+      <button
+        type="button"
+        aria-expanded={isOpen}
+        onClick={(e) => {
+          setIsOpen(!isOpen);
+          onClick?.(e);
+        }}
         className={cn(
-          "flex w-full cursor-pointer items-center gap-2 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-left text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-default)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]",
+          "group inline-flex max-w-full cursor-pointer items-center gap-1.5 py-0.5 text-left text-[13px] font-medium text-[var(--text-tertiary)] transition-colors duration-[var(--dur-micro)] hover:text-[var(--text-primary)]",
           className
         )}
         {...props}
       >
-        <BrainIcon className="size-3.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
-        <span className="flex-1 text-left">
-          {children ?? "Reasoning trace"}
+        <span className={cn("truncate", active && "gd-thinking-shimmer")}>
+          {children ?? "Thought"}
         </span>
-        <ChevronDownIcon
+        <ChevronRightIcon
           className={cn(
-            "size-3.5 shrink-0 text-[var(--text-tertiary)] transition-transform duration-200",
-            isOpen ? "rotate-180" : "rotate-0"
+            "size-3.5 shrink-0 text-[var(--text-tertiary)] transition-transform duration-200 ease-[var(--ease-out)] group-hover:text-[var(--text-primary)]",
+            isOpen && "rotate-90"
           )}
           aria-hidden="true"
         />
-      </CollapsibleTrigger>
+      </button>
     );
   }
 );
+
+const PATH_LINE_RE =
+  /((?:[A-Za-z0-9_.\-/]+\/)?[A-Za-z0-9_.\-]+\.(?:py|pyi|ts|tsx|js|jsx|mjs|cjs|json|yml|yaml|toml|md|sql|sh|css|scss|html|go|rs|java|kt|rb|php|swift|c|cpp|h|hpp)(?::\d+(?:-\d+)?|#L\d+(?:-L?\d+)?|#[A-Za-z_]\w*)?)/;
+
+const URL_RE = /(https?:\/\/[^\s)]+)/;
+
+/** Render detail strings with clickable file paths and URLs (zero extra boxes). */
+function DetailLine({
+  text,
+  onOpenFile,
+}: {
+  text: string;
+  onOpenFile?: (filePath: string) => void;
+}) {
+  const urlMatch = URL_RE.exec(text);
+  if (urlMatch) {
+    const url = urlMatch[1];
+    const idx = urlMatch.index;
+    return (
+      <>
+        {text.slice(0, idx)}
+        <a
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-[var(--accent)] underline decoration-[var(--accent-border)] underline-offset-2 hover:text-[var(--accent-hover)]"
+        >
+          {url}
+        </a>
+        {text.slice(idx + url.length)}
+      </>
+    );
+  }
+
+  if (onOpenFile) {
+    const pathMatch = PATH_LINE_RE.exec(text);
+    if (pathMatch) {
+      const raw = pathMatch[1];
+      const idx = pathMatch.index;
+      // Strip #symbolName (keep #L12 or :12)
+      const clickable = raw.replace(/#(?!L\d+)[A-Za-z_]\w*$/, "");
+      return (
+        <>
+          {text.slice(0, idx)}
+          <button
+            type="button"
+            onClick={() => onOpenFile(clickable)}
+            className="cursor-pointer font-mono text-[var(--accent)] underline decoration-[var(--accent-border)] decoration-dotted underline-offset-2 transition-colors hover:text-[var(--accent-hover)] hover:decoration-solid"
+          >
+            {raw}
+          </button>
+          {text.slice(idx + raw.length)}
+        </>
+      );
+    }
+  }
+
+  return <>{text}</>;
+}
 
 export interface ChainOfThoughtSubStep {
   title: string;
@@ -109,7 +166,6 @@ export interface ChainOfThoughtSubStep {
 }
 
 export type ChainOfThoughtStepProps = ComponentProps<"div"> & {
-  icon?: LucideIcon;
   label: ReactNode;
   description?: ReactNode;
   status?: "complete" | "active" | "pending";
@@ -117,18 +173,15 @@ export type ChainOfThoughtStepProps = ComponentProps<"div"> & {
   details?: string[];
   substeps?: ChainOfThoughtSubStep[];
   defaultExpanded?: boolean;
+  onOpenFile?: (filePath: string) => void;
 };
 
-const stepStatusStyles = {
-  active: "text-[var(--text-primary)]",
-  complete: "text-[var(--text-secondary)]",
-  pending: "text-[var(--text-tertiary)]",
-};
-
+/**
+ * Clean, borderless step line aligned along the parent hairline rail.
+ */
 export const ChainOfThoughtStep = memo(
   ({
     className,
-    icon: Icon,
     label,
     description,
     status = "complete",
@@ -136,127 +189,111 @@ export const ChainOfThoughtStep = memo(
     details = [],
     substeps = [],
     defaultExpanded = false,
+    onOpenFile,
     children,
     ...props
   }: ChainOfThoughtStepProps) => {
-    const hasExpandable = details.length > 0 || substeps.length > 0 || Boolean(children);
+    const hasExpandable =
+      details.length > 0 || substeps.length > 0 || Boolean(children);
     const [expanded, setExpanded] = useState(defaultExpanded);
 
-    const StatusIcon =
-      Icon ??
-      (status === "active"
-        ? Loader2Icon
-        : status === "complete"
-          ? CheckCircle2Icon
-          : DotIcon);
+    const durationLabel =
+      typeof durationMs === "number"
+        ? durationMs < 1000
+          ? `${durationMs}ms`
+          : `${(durationMs / 1000).toFixed(1)}s`
+        : null;
+
+    const headerBody = (
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <span
+            className={cn(
+              "text-[12.5px] font-medium leading-snug",
+              status === "active"
+                ? "gd-thinking-shimmer"
+                : "text-[var(--text-secondary)]"
+            )}
+          >
+            {label}
+          </span>
+          {durationLabel && (
+            <span className="font-mono text-[10.5px] text-[var(--text-tertiary)] tabular-nums">
+              {durationLabel}
+            </span>
+          )}
+        </div>
+        {description && (
+          <p className="mt-0.5 text-[12px] leading-relaxed text-[var(--text-tertiary)]">
+            {typeof description === "string" ? (
+              <DetailLine text={description} onOpenFile={onOpenFile} />
+            ) : (
+              description
+            )}
+          </p>
+        )}
+      </div>
+    );
 
     return (
-      <div
-        className={cn(
-          "rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs transition-colors",
-          stepStatusStyles[status],
-          className
-        )}
-        {...props}
-      >
+      <div className={cn("py-1.5 text-[12.5px]", className)} {...props}>
         {hasExpandable ? (
           <button
             type="button"
             onClick={() => setExpanded((prev) => !prev)}
             aria-expanded={expanded}
-            className="flex w-full cursor-pointer items-start gap-2.5 px-3 py-2 text-left transition-colors hover:bg-[var(--bg-canvas)]"
+            className="group/step flex w-full cursor-pointer items-start justify-between gap-2 text-left transition-colors duration-[var(--dur-micro)] hover:text-[var(--text-primary)]"
           >
-            <StatusIcon
-              className={cn(
-                "mt-0.5 size-3.5 shrink-0",
-                status === "active" && "animate-spin text-[var(--accent)]",
-                status === "complete" && "text-[var(--accent)]"
-              )}
-              aria-hidden="true"
-            />
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                <span className="font-medium text-[var(--text-primary)]">{label}</span>
-                {typeof durationMs === "number" && (
-                  <span className="font-mono text-[10.5px] text-[var(--text-tertiary)] tabular-nums">
-                    {durationMs < 1000 ? `${durationMs}ms` : `${(durationMs / 1000).toFixed(1)}s`}
-                  </span>
-                )}
-              </div>
-              {description && (
-                <div className="mt-0.5 text-[11.5px] leading-snug text-[var(--text-tertiary)]">
-                  {description}
-                </div>
-              )}
-            </div>
+            {headerBody}
             <ChevronRightIcon
               className={cn(
-                "mt-0.5 size-3.5 shrink-0 text-[var(--text-tertiary)] transition-transform duration-150",
+                "mt-0.5 size-3 shrink-0 text-[var(--text-tertiary)] transition-transform duration-150 ease-[var(--ease-out)] group-hover/step:text-[var(--text-primary)]",
                 expanded && "rotate-90"
               )}
               aria-hidden="true"
             />
           </button>
         ) : (
-          <div className="flex items-start gap-2.5 px-3 py-2">
-            <StatusIcon
-              className={cn(
-                "mt-0.5 size-3.5 shrink-0",
-                status === "active" && "animate-spin text-[var(--accent)]",
-                status === "complete" && "text-[var(--accent)]"
-              )}
-              aria-hidden="true"
-            />
-            <div className="min-w-0 flex-1">
-              <div className="font-medium text-[var(--text-primary)]">{label}</div>
-              {description && (
-                <div className="mt-0.5 text-[11.5px] leading-snug text-[var(--text-tertiary)]">
-                  {description}
-                </div>
-              )}
-            </div>
-          </div>
+          headerBody
         )}
 
-        {hasExpandable && expanded && (
-          <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 px-3 py-2.5 space-y-2">
-            {substeps.length > 0 && (
-              <div className="space-y-1.5 border-l-2 border-[var(--accent-border)] pl-3">
-                {substeps.map((sub, idx) => (
-                  <div key={`${sub.title}-${idx}`} className="space-y-0.5">
-                    <div className="text-[11.5px] font-medium text-[var(--text-primary)]">
-                      {sub.title}
-                    </div>
-                    {sub.summary && (
-                      <div className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                        {sub.summary}
+        {hasExpandable && (
+          <div className="gd-accordion" data-open={expanded ? "true" : "false"}>
+            <div className="gd-accordion-inner">
+              <div className="mt-1.5 space-y-1.5 border-l border-[var(--border-subtle)] pl-3">
+                {substeps.length > 0
+                  ? substeps.map((sub, idx) => (
+                      <div key={`${sub.title}-${idx}`} className="space-y-0.5">
+                        <div className="text-[11.5px] font-medium text-[var(--text-secondary)]">
+                          {sub.title}
+                        </div>
+                        {sub.summary && (
+                          <p className="text-[11.5px] leading-relaxed text-[var(--text-tertiary)]">
+                            <DetailLine text={sub.summary} onOpenFile={onOpenFile} />
+                          </p>
+                        )}
+                        {sub.details && sub.details.length > 0 && (
+                          <ul className="mt-0.5 space-y-0.5 font-mono text-[11px] text-[var(--text-tertiary)]">
+                            {sub.details.map((d, dIdx) => (
+                              <li key={dIdx} className="break-all">
+                                <DetailLine text={d} onOpenFile={onOpenFile} />
+                              </li>
+                            ))}
+                          </ul>
+                        )}
                       </div>
-                    )}
-                    {sub.details && sub.details.length > 0 && (
-                      <ul className="mt-1 space-y-0.5 font-mono text-[10.5px] text-[var(--text-tertiary)]">
-                        {sub.details.map((d, dIdx) => (
-                          <li key={dIdx} className="break-all">
-                            • {d}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                ))}
+                    ))
+                  : details.map((d, idx) => (
+                      <div
+                        key={idx}
+                        className="break-all font-mono text-[11px] leading-relaxed text-[var(--text-tertiary)]"
+                      >
+                        <DetailLine text={d} onOpenFile={onOpenFile} />
+                      </div>
+                    ))}
+                {children}
               </div>
-            )}
-
-            {details.length > 0 && substeps.length === 0 && (
-              <ul className="space-y-0.5 font-mono text-[10.5px] text-[var(--text-secondary)]">
-                {details.map((d, idx) => (
-                  <li key={idx} className="break-all">
-                    • {d}
-                  </li>
-                ))}
-              </ul>
-            )}
-
-            {children}
+            </div>
           </div>
         )}
       </div>
@@ -264,70 +301,28 @@ export const ChainOfThoughtStep = memo(
   }
 );
 
-export type ChainOfThoughtSearchResultsProps = ComponentProps<"div">;
-
-export const ChainOfThoughtSearchResults = memo(
-  ({ className, ...props }: ChainOfThoughtSearchResultsProps) => (
-    <div
-      className={cn("flex flex-wrap items-center gap-2", className)}
-      {...props}
-    />
-  )
-);
-
-export type ChainOfThoughtSearchResultProps = ComponentProps<typeof Badge>;
-
-export const ChainOfThoughtSearchResult = memo(
-  ({ className, children, ...props }: ChainOfThoughtSearchResultProps) => (
-    <Badge
-      className={cn("gap-1 px-2 py-0.5 font-normal text-xs", className)}
-      variant="secondary"
-      {...props}
-    >
-      {children}
-    </Badge>
-  )
-);
-
-export type ChainOfThoughtContentProps = ComponentProps<
-  typeof CollapsibleContent
->;
+export type ChainOfThoughtContentProps = ComponentProps<"div">;
 
 export const ChainOfThoughtContent = memo(
-  ({ className, children, ...props }: ChainOfThoughtContentProps) => (
-    <CollapsibleContent
-      className={cn(
-        "space-y-1.5 overflow-hidden outline-none",
-        "data-open:animate-in data-open:fade-in-0 data-open:slide-in-from-top-1",
-        "data-closed:animate-out data-closed:fade-out-0 data-closed:slide-out-to-top-1",
-        className
-      )}
-      {...props}
-    >
-      {children}
-    </CollapsibleContent>
-  )
-);
-
-export type ChainOfThoughtImageProps = ComponentProps<"div"> & {
-  caption?: string;
-};
-
-export const ChainOfThoughtImage = memo(
-  ({ className, children, caption, ...props }: ChainOfThoughtImageProps) => (
-    <div className={cn("mt-2 space-y-2", className)} {...props}>
-      <div className="relative flex max-h-[22rem] items-center justify-center overflow-hidden rounded-lg bg-muted p-3">
-        {children}
+  ({ className, children, ...props }: ChainOfThoughtContentProps) => {
+    const { isOpen } = useChainOfThought();
+    return (
+      <div
+        className={cn("gd-accordion", className)}
+        data-open={isOpen ? "true" : "false"}
+        {...props}
+      >
+        <div className="gd-accordion-inner">
+          <div className="mt-1.5 mb-2 ml-0.5 border-l border-[var(--border-subtle)] pl-3.5">
+            {children}
+          </div>
+        </div>
       </div>
-      {caption && <p className="text-muted-foreground text-xs">{caption}</p>}
-    </div>
-  )
+    );
+  }
 );
 
 ChainOfThought.displayName = "ChainOfThought";
 ChainOfThoughtHeader.displayName = "ChainOfThoughtHeader";
 ChainOfThoughtStep.displayName = "ChainOfThoughtStep";
-ChainOfThoughtSearchResults.displayName = "ChainOfThoughtSearchResults";
-ChainOfThoughtSearchResult.displayName = "ChainOfThoughtSearchResult";
 ChainOfThoughtContent.displayName = "ChainOfThoughtContent";
-ChainOfThoughtImage.displayName = "ChainOfThoughtImage";

@@ -9,6 +9,7 @@ from google.genai import types
 from langchain_core.messages import AIMessage, SystemMessage
 from ..state import AgentState
 from ..prompts import REPO_SUMMARY_PROMPT
+from ..trace_utils import emit_trace, emit_sources
 from app.api.dependencies import get_pg
 from app.services.context_caching import ContextCacheManager
 from app.services.llm_factory import resolve_llm_from_state
@@ -368,9 +369,37 @@ async def repo_summary_node(state: AgentState) -> Dict[str, Any]:
         SystemMessage(content=f"{context}\n\nOUTPUT RULE: Start directly with your clean, structured Markdown response. Do NOT output <think>, <thinking>, or internal reasoning."),
     ]
 
+    sources_list = [{"file_path": fp} for fp in (loaded_code_paths + loaded_doc_paths)[:20]]
+    await emit_trace(
+        "scope_detect",
+        "Repository scope detected",
+        (
+            f"Matched {', '.join(scoped_prefixes)} ({len(scoped_files)} files)"
+            if scoped_prefixes
+            else f"Full repository ({len(all_file_paths)} files)"
+        ),
+        status="complete",
+        details=scoped_prefixes if scoped_prefixes else ["Prioritized core architecture & manifest files."],
+    )
+    await emit_trace(
+        "outline_load",
+        "Context & AST outlines loaded",
+        f"{len(loaded_code_paths)} source · {len(loaded_doc_paths)} docs · {len(ordered_tree_paths)} outlines",
+        status="complete",
+        details=[
+            *(f"Loaded: {fp}" for fp in loaded_code_paths[:12]),
+            *([f"… and {len(loaded_code_paths) - 12} more files"] if len(loaded_code_paths) > 12 else []),
+        ],
+    )
+    await emit_sources(sources_list)
+    await emit_trace(
+        "synthesis",
+        "Drafting repository summary",
+        "Synthesizing architecture, modules, and entry points…",
+        status="active",
+    )
     response = await llm.ainvoke(messages, config={"tags": ["final_answer"]})
 
-    sources_list = [{"file_path": fp} for fp in (loaded_code_paths + loaded_doc_paths)[:20]]
     trace_steps = [
         {
             "title": "Repository scope detected",

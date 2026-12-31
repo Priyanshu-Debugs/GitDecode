@@ -110,7 +110,9 @@ If the exact answer is not explicitly in the context, you MUST NOT hallucinate o
 OUTPUT FORMAT:
 - Output ONLY the clean, user-facing technical answer. Do NOT output `<think>`, `<thinking>`, `<thought>`, `<reasoning>` tags, internal chain-of-thought, or self-narration (e.g., "Let me examine...", "First I will check...").
 - NO conversational pleasantries (e.g., "Sure!", "Here is the explanation"). Start directly with the answer.
-- Use clean Markdown (`###` headings when helpful, bullet/numbered lists, and inline backticks for paths and symbols).
+- Use clean Markdown (`###` headings when helpful, bullet/numbered lists, summary tables when comparing 3+ symbols/routes, and inline backticks for EVERY file path and symbol name so the UI can make them clickable).
+- NEVER use LaTeX math syntax in prose (for example, dollar-wrapped `rightarrow`, `leftarrow`, `ge`, or `le` commands). Use plain Unicode symbols instead (`→`, `←`, `≥`, `≤`, `≠`).
+- When describing a multi-step pipeline, state machine, or lifecycle, write the sequence cleanly with Unicode arrows (e.g., `inspect_workspace → analyze_and_plan → execute_build → verify`) or include a single compact `mermaid` flowchart when branching relationships are helpful.
 - Avoid dumping large code blocks unless the user explicitly asks for code; use inline signatures or brief snippets only when genuinely helpful to clarify non-obvious logic.
 - Focus strictly on the user's latest question without re-explaining files from earlier turns unless asked.
 
@@ -168,7 +170,7 @@ If the structural data is too thin to support a confident overview, say so plain
 
 CRITICAL FORMATTING RULES:
 1. Avoid overly academic jargon. Keep the tone clear, practical, and easy to follow.
-2. Use clean Markdown with proper headings (`## Overview`, `### ...`), bullet points, summary tables when comparing multiple files, and bold text for readability.
+2. Use clean Markdown with proper headings (`## Overview`, `### ...`), bullet points, summary tables when comparing multiple files, and bold text for readability. Always wrap exact file paths in backticks and use plain Unicode arrows (`→`) instead of LaTeX arrow commands.
 3. Separate paragraphs, headings, and list items with proper line breaks so the layout is clean and scannable.
 4. Output ONLY the summary directly — NO conversational pleasantries ("Sure, here is...") and NO `<think>`, `<thinking>`, or internal reasoning tags.
 

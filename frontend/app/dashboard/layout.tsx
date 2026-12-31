@@ -29,6 +29,8 @@ import {
   listRepos,
   listChatSessions,
   deleteChatSession,
+  CHAT_SESSIONS_UPDATED_EVENT,
+  type ChatSessionUpdatedDetail,
   type RepoItem,
 } from "@/app/lib/api";
 import { useSubscription } from "@/app/lib/useSubscription";
@@ -224,7 +226,7 @@ function SidebarContent({ children }: { children: React.ReactNode }) {
             (a, b) =>
               new Date(b.latest_at).getTime() - new Date(a.latest_at).getTime()
           )
-          .slice(0, 6);
+          .slice(0, 12);
         if (active) setRecentChats(merged);
       } finally {
         if (active) setChatsLoading(false);
@@ -235,6 +237,33 @@ function SidebarContent({ children }: { children: React.ReactNode }) {
       active = false;
     };
   }, [completedIdsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Immediately insert or bump newly created/updated chat sessions into the sidebar (no refresh needed)
+  useEffect(() => {
+    const handleSessionUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<ChatSessionUpdatedDetail>).detail;
+      if (!detail?.session_id || !detail?.repo_id) return;
+      const repo = repos.find((r) => r.id === detail.repo_id);
+      const repoName = repo ? repoShortName(repo.github_url) : "Repository";
+      const repoUrl = repo?.github_url;
+
+      setRecentChats((prev) => {
+        const existing = prev.find((c) => c.session_id === detail.session_id);
+        const updated = {
+          session_id: detail.session_id,
+          repoId: detail.repo_id,
+          repoName: existing?.repoName || repoName,
+          repoUrl: existing?.repoUrl || repoUrl,
+          latest_at: detail.latest_at || new Date().toISOString(),
+          title: existing?.title || detail.title || null,
+        };
+        return [updated, ...prev.filter((c) => c.session_id !== detail.session_id)].slice(0, 12);
+      });
+    };
+
+    window.addEventListener(CHAT_SESSIONS_UPDATED_EVENT, handleSessionUpdated);
+    return () => window.removeEventListener(CHAT_SESSIONS_UPDATED_EVENT, handleSessionUpdated);
+  }, [repos]);
 
   const handleConfirmDeleteChat = async () => {
     if (!pendingDeleteChatId) return;
@@ -493,29 +522,62 @@ function SidebarContent({ children }: { children: React.ReactNode }) {
                     month: "short",
                     day: "numeric",
                   }).format(new Date(chat.latest_at));
+                  const isActiveChat = searchParams.get("session_id") === chat.session_id;
+                  const label = chat.title || chat.repoName;
 
                   return (
                     <div
                       key={`${chat.repoId}-${chat.session_id}`}
-                      className="group relative flex items-center rounded-[var(--radius-sm)] transition-colors duration-[var(--dur-micro)] hover:bg-[var(--bg-hover)]/70 focus-within:bg-[var(--bg-hover)]/70"
+                      className={cn(
+                        "group relative flex items-center rounded-[var(--radius-sm)] border transition-colors duration-[var(--dur-micro)]",
+                        isActiveChat
+                          ? "border-[var(--border-default)] bg-[var(--bg-surface)] shadow-[var(--shadow-xs)]"
+                          : "border-transparent hover:bg-[var(--bg-hover)]/70 focus-within:bg-[var(--bg-hover)]/70"
+                      )}
                     >
+                      {isActiveChat && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute top-1 bottom-1 left-0 w-[2px] rounded-full bg-[var(--accent)]"
+                        />
+                      )}
                       <Link
                         href={href}
                         onClick={onNavigate}
-                        className="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-1.5 pr-8 text-[12.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        title={chat.title ? `${chat.title} — ${chat.repoName}` : chat.repoName}
+                        className={cn(
+                          "flex min-w-0 flex-1 items-center gap-2 px-2.5 py-1.5 pr-8 text-[12.5px]",
+                          isActiveChat
+                            ? "font-medium text-[var(--text-primary)]"
+                            : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        )}
                       >
-                        <MessageSquare className="size-3.5 shrink-0 text-[var(--text-tertiary)]" aria-hidden="true" />
-                        <span className="min-w-0 flex-1 truncate" translate="no">
-                          {chat.repoName}
-                        </span>
-                        <span className="shrink-0 font-mono text-[10.5px] text-[var(--text-tertiary)] tabular-nums">
+                        <MessageSquare
+                          className={cn(
+                            "size-3.5 shrink-0",
+                            isActiveChat ? "text-[var(--accent)]" : "text-[var(--text-tertiary)]"
+                          )}
+                          aria-hidden="true"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate leading-snug">{label}</div>
+                          {chat.title && (
+                            <div
+                              className="truncate font-mono text-[10px] leading-tight text-[var(--text-tertiary)]"
+                              translate="no"
+                            >
+                              {chat.repoName}
+                            </div>
+                          )}
+                        </div>
+                        <span className="shrink-0 font-mono text-[10px] text-[var(--text-tertiary)] tabular-nums">
                           {formatted}
                         </span>
                       </Link>
                       <button
                         type="button"
                         disabled={deletingId === chat.session_id}
-                        aria-label={`Delete conversation for ${chat.repoName}`}
+                        aria-label={`Delete conversation ${label}`}
                         onClick={() => setPendingDeleteChatId(chat.session_id)}
                         className="absolute right-1.5 inline-flex size-6 items-center justify-center rounded-[2px] text-[var(--text-tertiary)] opacity-0 transition-opacity hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger)] focus-visible:opacity-100 group-hover:opacity-100"
                       >
@@ -784,7 +846,7 @@ function SidebarContent({ children }: { children: React.ReactNode }) {
                   type="button"
                   onClick={() => {
                     setNewChatOpen(false);
-                    router.push(`${githubUrlToRepoPath(repo.github_url)}?tab=chat`);
+                    router.push(`${githubUrlToRepoPath(repo.github_url)}?tab=chat&new=1`);
                   }}
                   className="flex items-center gap-2.5 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-left text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent-border)] hover:bg-[var(--accent-subtle)]"
                 >

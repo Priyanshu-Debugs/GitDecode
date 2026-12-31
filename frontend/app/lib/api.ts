@@ -141,6 +141,15 @@ export interface TraceStep {
   substeps?: TraceSubStep[];
 }
 
+export const CHAT_SESSIONS_UPDATED_EVENT = "gitdecode:chat-sessions-updated";
+
+export interface ChatSessionUpdatedDetail {
+  session_id: string;
+  repo_id: string;
+  latest_at: string;
+  title?: string | null;
+}
+
 export interface ChatMessage {
   message_id: string;
   session_id: string;
@@ -156,6 +165,7 @@ export interface ChatMessage {
   }>;
   thinking?: string[]; // Legacy status strings
   trace?: TraceStep[]; // Structured expandable agent/routing trace
+  feedback?: "thumbs_up" | "thumbs_down" | null;
 }
 
 export interface ChatHistory {
@@ -167,6 +177,7 @@ export interface ChatHistory {
 export interface ChatSession {
   session_id: string;
   latest_at: string;
+  title?: string | null;
 }
 
 export interface RepoDiagrams {
@@ -381,13 +392,15 @@ export async function streamChatMessage(
   message: string,
   sessionId: string | undefined,
   onUpdate: (type: "thought" | "trace" | "token" | "message_id" | "user_message_id" | "done" | "sources", content: any, extra?: any) => void,
-  llmConfig?: { provider: string; model: string; api_key: string | null; context_window?: number }
+  llmConfig?: { provider: string; model: string; api_key: string | null; context_window?: number },
+  signal?: AbortSignal
 ): Promise<void> {
 
   const headers = await getAuthHeaders();
   const res = await fetch(`${API_BASE}/chat/stream`, {
     method: "POST",
     headers,
+    signal,
     body: JSON.stringify({
       repo_id: repoId,
       message,
@@ -408,58 +421,138 @@ export async function streamChatMessage(
   const decoder = new TextDecoder("utf-8");
   let buffer = "";
 
-  let tokenQueue = "";
-  let isFlushing = false;
+  // Smooth ~30Hz word-paced token buffer so bursty SSE chunks glide gently
+  // like Claude/ChatGPT without triggering React update-depth or DOM thrashing.
+  let pendingText = "";
+  let timerId: number | null = null;
+  let streamEnded = false;
+  let pendingDone = false;
+  let finishResolve: (() => void) | null = null;
+  const DRAIN_INTERVAL_MS = 32;
 
-  const flushQueue = async () => {
-    if (isFlushing) return;
-    isFlushing = true;
-    while (tokenQueue.length > 0) {
-      // Dynamic speed: dump more chars instantly if falling behind
-      const chunkSize = tokenQueue.length > 150 ? 10 : (tokenQueue.length > 50 ? 5 : (tokenQueue.length > 20 ? 2 : 1));
-      const chunk = tokenQueue.substring(0, chunkSize);
-      tokenQueue = tokenQueue.substring(chunkSize);
-      onUpdate("token", chunk);
-      await new Promise(r => setTimeout(r, 12));
+  const stopScheduler = () => {
+    if (timerId !== null) {
+      window.clearTimeout(timerId);
+      timerId = null;
     }
-    isFlushing = false;
   };
 
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
+  const emitDoneIfReady = () => {
+    if (streamEnded && pendingText.length === 0) {
+      stopScheduler();
+      if (pendingDone) {
+        pendingDone = false;
+        onUpdate("done", "");
+      }
+      if (finishResolve) {
+        const resolve = finishResolve;
+        finishResolve = null;
+        resolve();
+      }
+    }
+  };
 
-    buffer += decoder.decode(value, { stream: true });
-    
-    // Process SSE line by line
-    const lines = buffer.split("\n\n");
-    buffer = lines.pop() || ""; // Keep the incomplete line in the buffer
+  const drainTick = () => {
+    timerId = null;
+    if (signal?.aborted) {
+      pendingText = "";
+      if (finishResolve) {
+        const resolve = finishResolve;
+        finishResolve = null;
+        resolve();
+      }
+      return;
+    }
 
-    for (const line of lines) {
-      if (line.startsWith("data: ")) {
-        try {
-          const data = JSON.parse(line.slice(6));
-          if (data.type === "message_id") {
-            onUpdate(data.type, data.content, { session_id: data.session_id });
-          } else if (data.type === "full_text") {
-            tokenQueue += (data.content || "");
-            flushQueue();
-          } else if (data.type === "token") {
-            // Stream live SSE tokens immediately without artificial delay
-            if (data.content) onUpdate("token", data.content);
-          } else {
-            onUpdate(data.type, data.content ?? "");
+    if (pendingText.length > 0) {
+      const qLen = pendingText.length;
+      // Gentle word-cadence when caught up; gracefully accelerates on large backlogs
+      let take =
+        qLen > 800
+          ? 48
+          : qLen > 350
+            ? 24
+            : qLen > 140
+              ? 12
+              : qLen > 40
+                ? 6
+                : 3;
+
+      // Snap to the next whitespace boundary when close so words fade in cleanly together
+      if (take < qLen && take <= 24) {
+        const nextSpace = pendingText.indexOf(" ", take);
+        if (nextSpace > take && nextSpace - take <= 8) {
+          take = nextSpace + 1;
+        }
+      }
+
+      const slice = pendingText.slice(0, take);
+      pendingText = pendingText.slice(take);
+      onUpdate("token", slice);
+    }
+
+    if (pendingText.length > 0) {
+      timerId = window.setTimeout(drainTick, DRAIN_INTERVAL_MS);
+    } else {
+      emitDoneIfReady();
+    }
+  };
+
+  const enqueueText = (text: string) => {
+    if (!text) return;
+    pendingText += text;
+    if (timerId === null && !signal?.aborted) {
+      timerId = window.setTimeout(drainTick, 0);
+    }
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+
+      // Process SSE event by event
+      const lines = buffer.split("\n\n");
+      buffer = lines.pop() || "";
+
+      for (const line of lines) {
+        if (line.startsWith("data: ")) {
+          try {
+            const data = JSON.parse(line.slice(6));
+            if (data.type === "message_id" || data.type === "user_message_id") {
+              onUpdate(data.type, data.content, { session_id: data.session_id });
+            } else if (data.type === "full_text" || data.type === "token") {
+              if (data.content) enqueueText(data.content);
+            } else if (data.type === "done") {
+              pendingDone = true;
+            } else {
+              onUpdate(data.type, data.content ?? "");
+            }
+          } catch (e) {
+            console.warn("Failed to parse SSE JSON", e, line);
           }
-        } catch (e) {
-          console.warn("Failed to parse SSE JSON", e, line);
         }
       }
     }
-  }
 
-  // Ensure queue is empty before closing stream
-  while (isFlushing) {
-    await new Promise(r => setTimeout(r, 50));
+    streamEnded = true;
+    if (pendingText.length > 0 && !signal?.aborted) {
+      await new Promise<void>((resolve) => {
+        finishResolve = resolve;
+        if (timerId === null) {
+          timerId = window.setTimeout(drainTick, DRAIN_INTERVAL_MS);
+        }
+      });
+    } else {
+      emitDoneIfReady();
+    }
+  } finally {
+    stopScheduler();
+    if (signal?.aborted) {
+      pendingText = "";
+    }
   }
 }
 
@@ -537,7 +630,7 @@ export async function getSystemHealth(): Promise<{ status: string }> {
 /** Submit chat feedback */
 export async function submitChatFeedback(
   messageId: string,
-  feedbackType: string
+  feedbackType: "thumbs_up" | "thumbs_down" | "regenerate" | "copy"
 ): Promise<void> {
   const headers = await getAuthHeaders();
   const res = await fetch(`${API_BASE}/chat/feedback`, {

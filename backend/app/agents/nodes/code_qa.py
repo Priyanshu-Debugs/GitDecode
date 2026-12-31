@@ -9,6 +9,7 @@ from google.genai import types
 
 from ..state import AgentState
 from ..prompts import CODE_QA_PROMPT
+from ..trace_utils import emit_trace, emit_sources
 from app.api.dependencies import get_pg
 from app.services.ast_router import ASTRouter
 from app.services.context_caching import ContextCacheManager
@@ -36,8 +37,15 @@ async def code_qa_node(state: AgentState) -> Dict[str, Any]:
     user_id = state["user_id"]
 
     # 1. Fetch JSON dependency graph
+    await emit_trace(
+        "graph_load",
+        "Loading AST dependency graph",
+        "Fetching indexed nodes and edges from workspace…",
+        status="active",
+    )
     graph = await pg_client.get_repo_graph(repo_id, user_id)
     if not graph or not graph.get("graph_data"):
+        await emit_trace("graph_load", "Loading AST dependency graph", "Graph not available", status="complete")
         return {"messages": [AIMessage(content="Could not retrieve the codebase graph structure. Please ensure the repository is fully synced.")]}
 
     graph_data = graph["graph_data"]
@@ -45,6 +53,13 @@ async def code_qa_node(state: AgentState) -> Dict[str, Any]:
     # 2. Extract target files and symbols
     router = ASTRouter(llm=llm)
     all_files = [node["id"] for node in graph_data.get("nodes", []) if node.get("type") == "file"]
+    edge_count = len(graph_data.get("edges", []))
+    await emit_trace(
+        "graph_load",
+        "Loaded AST dependency graph",
+        f"{len(all_files)} file node(s) · {edge_count} relationship edge(s)",
+        status="complete",
+    )
 
     # Detect if user is asking about commits / recent changes
     query_lower = user_query.lower()
@@ -77,6 +92,12 @@ async def code_qa_node(state: AgentState) -> Dict[str, Any]:
             commit_info_str = "\n".join(commit_info_parts) + "\n\n"
 
     logger.info("AST Router analyzing user query: '%s'", user_query)
+    await emit_trace(
+        "ast_route",
+        "Selecting relevant entry files",
+        f"Matching your question across {len(all_files)} indexed files…",
+        status="active",
+    )
     routing_res = await router.route_query(user_query, graph_data, all_files)
     target_files = routing_res.get("files", [])
 
@@ -95,14 +116,54 @@ async def code_qa_node(state: AgentState) -> Dict[str, Any]:
         # Fallback: if no target files found, try passing top-level files
         target_files = all_files[:5]
 
+    await emit_trace(
+        "ast_route",
+        "Selected primary entry files",
+        f"{len(target_files)} primary file(s) matched",
+        status="complete",
+        details=[f"Primary: {f}" for f in target_files[:15]],
+    )
+
     # 3. Walk dependency graph
+    await emit_trace(
+        "graph_walk",
+        "Traversing dependency graph",
+        "Walking 2-hop IMPORTS / CALLS neighborhoods…",
+        status="active",
+    )
     depth_1, depth_2 = router.walk_graph(target_files, graph_data, max_depth=2)
     logger.info("AST Walk results: %d full-text files (depth-1), %d signature-only files (depth-2)", len(depth_1), len(depth_2))
+    neighbors_sorted = sorted(depth_1 - set(target_files))
+    await emit_trace(
+        "graph_walk",
+        "Dependency graph walk complete",
+        f"{len(depth_1)} full-text (depth 0–1) · {len(depth_2)} signature-only (depth 2)",
+        status="complete",
+        details=[
+            *(f"Neighbor: {f}" for f in neighbors_sorted[:12]),
+            *([f"… and {len(neighbors_sorted) - 12} more neighbors"] if len(neighbors_sorted) > 12 else []),
+        ],
+    )
 
     # 4. Fetch contents for all mapped files from Supabase
     all_mapped_paths = list(depth_1.union(depth_2))
+    await emit_trace(
+        "context_fetch",
+        "Fetching source files",
+        f"Loading {len(all_mapped_paths)} mapped file(s) from index…",
+        status="active",
+    )
     files_list = await pg_client.get_repo_files(repo_id, user_id, all_mapped_paths)
     file_contents_map = {f["file_path"]: f for f in files_list}
+    total_kb = sum(len((f.get("content") or "")) for f in files_list) // 1024
+    await emit_trace(
+        "context_fetch",
+        "Loaded source context",
+        f"{len(files_list)} file(s) loaded ({total_kb} KB)",
+        status="complete",
+        details=[f"Loaded: {f}" for f in sorted(file_contents_map.keys())[:12]],
+    )
+    await emit_sources([{"file_path": f} for f in sorted(depth_1)])
 
     # 5. Build dynamic context (contains full content for depth-1, outlines for depth-2)
     dynamic_context = router.build_hybrid_context(depth_1, depth_2, file_contents_map, graph_data)
@@ -163,6 +224,12 @@ async def code_qa_node(state: AgentState) -> Dict[str, Any]:
                     )
                 )
                 
+            await emit_trace(
+                "synthesis",
+                "Drafting cited answer",
+                f"Querying warm Gemini context cache ({cache_model})…",
+                status="active",
+            )
             response = await asyncio.to_thread(call_gemini)
             response_text = response.text or ""
             sources_list = [{"file_path": f} for f in list(depth_1)]
@@ -257,6 +324,12 @@ async def code_qa_node(state: AgentState) -> Dict[str, Any]:
             f"OUTPUT RULE: Start directly with your clean, well-structured Markdown answer. Do NOT output <think>, <thinking>, or internal reasoning."
         )),
     ]
+    await emit_trace(
+        "synthesis",
+        "Drafting cited answer",
+        f"Synthesizing explanation grounded in {len(target_files)} primary file(s)…",
+        status="active",
+    )
     try:
         response = await llm.ainvoke(messages, config={"tags": ["final_answer"]})
     except Exception as e:

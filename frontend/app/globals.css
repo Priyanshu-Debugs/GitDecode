@@ -4,6 +4,10 @@
 @import "streamdown/styles.css";
 @import "katex/dist/katex.min.css";
 @source "../node_modules/streamdown/dist/*.js";
+@source "../node_modules/@streamdown/code/dist/*.js";
+@source "../node_modules/@streamdown/mermaid/dist/*.js";
+@source "../node_modules/@streamdown/math/dist/*.js";
+@source "../node_modules/@streamdown/cjk/dist/*.js";
 
 /* ═══════════════════════════════════════════════════════════════════
    GitDecode Light-Only Design System — Single Canonical Token Layer
@@ -2086,6 +2090,175 @@
   animation: gf-caret-blink 1.05s steps(1) infinite;
 }
 
+/* ── Frontier-Lab Chat Motion (calm shimmer, grid accordion, subtle entry) ── */
+@keyframes gd-shimmer-sweep {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+
+.gd-thinking-shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--text-tertiary) 0%,
+    var(--text-tertiary) 36%,
+    var(--text-primary) 50%,
+    var(--text-tertiary) 64%,
+    var(--text-tertiary) 100%
+  );
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: gd-shimmer-sweep 2s linear infinite;
+}
+
+.gd-accordion {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 240ms var(--ease-out),
+    opacity 200ms var(--ease-out);
+}
+
+.gd-accordion[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.gd-accordion > .gd-accordion-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+@keyframes gd-stream-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes gd-footer-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.gd-stream-chip {
+  animation: gd-stream-in 120ms var(--ease-out) both;
+}
+
+.gd-footer-reveal {
+  animation: gd-footer-in 220ms var(--ease-out) both;
+}
+
+/* ── Editorial Chat Prose Tuning (Claude / ChatGPT rhythm) ──────── */
+.gd-prose {
+  font-size: 15.5px;
+  line-height: 1.72;
+  color: #16221C;
+  letter-spacing: -0.005em;
+  max-width: 100%;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+}
+
+.gd-prose > :first-child {
+  margin-top: 0 !important;
+}
+
+.gd-prose > :last-child {
+  margin-bottom: 0 !important;
+}
+
+/* Clean horizontal-only tables (zero spreadsheet grid clutter) */
+.gd-prose [data-streamdown="table-wrapper"] {
+  margin: 1.25rem 0;
+  border-color: var(--border-subtle);
+  border-radius: 8px;
+}
+
+.gd-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+}
+
+.gd-prose thead th {
+  background: var(--bg-canvas);
+  color: var(--text-secondary);
+  font-weight: 600;
+  font-size: 12.5px;
+  text-align: left;
+  padding: 0.625rem 0.875rem;
+  border-bottom: 1px solid var(--border-default);
+  white-space: nowrap;
+}
+
+.gd-prose tbody td {
+  padding: 0.625rem 0.875rem;
+  border-bottom: 1px solid var(--border-subtle);
+  color: #16221C;
+  vertical-align: top;
+}
+
+.gd-prose tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.gd-prose tbody tr:hover td {
+  background: rgba(232, 246, 238, 0.28);
+}
+
+/* Crisp light-mode Shiki code blocks */
+.gd-prose [data-streamdown="code-block"] {
+  margin: 1.25rem 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: #F8FAF9;
+  overflow: hidden;
+}
+
+.gd-prose [data-streamdown="code-block-header"] {
+  background: #F1F4F2;
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 0.45rem 0.875rem;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+.gd-prose [data-streamdown="code-block-body"] {
+  background: #F8FAF9;
+  font-size: 13px;
+  line-height: 1.65;
+  font-family: var(--font-mono);
+}
+
+.gd-prose pre code {
+  background: transparent !important;
+  padding: 0 !important;
+  border: none !important;
+  font-size: inherit;
+}
+
+.gd-prose input[type="checkbox"] {
+  accent-color: var(--accent);
+  margin-right: 0.45rem;
+  vertical-align: middle;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .gd-chat-action {
+    opacity: 0.72;
+    transition: opacity 150ms ease, background-color 150ms ease, color 150ms ease, transform 140ms var(--ease-out);
+  }
+  .group:hover .gd-chat-action,
+  .gd-chat-action:focus-visible,
+  .gd-chat-action[aria-pressed="true"] {
+    opacity: 1;
+  }
+}
+
 /* ── Reduced Motion (gentler fade, drop transform travel) ───────── */
 @media (prefers-reduced-motion: reduce) {
   html {
@@ -2117,8 +2290,14 @@
   .gf-boot-screen,
   .gf-boot-on-in,
   .gf-caret,
+  .gd-thinking-shimmer,
   .gf-gate.gf-gate-tear {
     animation: none !important;
+  }
+
+  .gd-thinking-shimmer {
+    background: none !important;
+    color: var(--text-secondary) !important;
   }
 
   .gf-boot-screen,

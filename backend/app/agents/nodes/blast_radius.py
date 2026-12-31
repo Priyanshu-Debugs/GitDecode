@@ -6,6 +6,7 @@ from langchain_core.messages import AIMessage, SystemMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
 from ..state import AgentState
 from ..prompts import IMPACT_PROMPT
+from ..trace_utils import emit_trace, emit_sources
 from app.api.dependencies import get_pg
 
 from app.services.llm_factory import resolve_llm_from_state
@@ -30,6 +31,13 @@ async def blast_radius_node(state: AgentState) -> Dict[str, Any]:
             user_query = user_query.content
     
     # 1. Extract target function using structured output
+    await emit_trace(
+        "target_extract",
+        "Extracting target symbol",
+        "Identifying the function or file to trace downstream…",
+        status="active",
+    )
+    extraction = None
     try:
         extraction_llm = llm.with_structured_output(TargetExtraction)
         extraction = await extraction_llm.ainvoke(f"Extract the target function and file from this query: {user_query}")
@@ -49,9 +57,23 @@ async def blast_radius_node(state: AgentState) -> Dict[str, Any]:
             logger.error("JSON fallback for blast radius failed: %s", str(e2))
         
     if not extraction:
+        await emit_trace("target_extract", "Target extraction incomplete", "Could not match a symbol/file", status="complete")
         return {"messages": [AIMessage(content="Could not determine the target function and file path from the query.")]}
 
+    await emit_trace(
+        "target_extract",
+        "Target identified",
+        f"{extraction.function_name or 'module'} in {extraction.file_path}",
+        status="complete",
+    )
+
     # 2. Fetch JSON dependency graph
+    await emit_trace(
+        "impact_walk",
+        "Tracing downstream blast radius",
+        "Scanning IMPORTS and CALLS edges across repository…",
+        status="active",
+    )
     graph = await pg_client.get_repo_graph(state["repo_id"], state["user_id"])
     if not graph or not graph.get("graph_data"):
         return {"messages": [AIMessage(content="Codebase graph not found. Please sync the repository first.")]}
@@ -157,6 +179,24 @@ async def blast_radius_node(state: AgentState) -> Dict[str, Any]:
         SystemMessage(content=f"{context}\n\nOUTPUT RULE: Start directly with your clean, structured Markdown blast-radius analysis. Do NOT output <think>, <thinking>, or internal reasoning.")
     ]
 
+    sources_list = [{"file_path": fp} for fp in list(dict.fromkeys([*sorted(matched_full_paths), *import_dependents]))[:15]]
+    await emit_trace(
+        "impact_walk",
+        "Impact graph traced",
+        f"{len(callers)} direct caller(s) · {len(import_dependents)} importing file(s)",
+        status="complete",
+        details=[
+            *(f"Caller: {c['file_path']}#{c['name']}" for c in callers[:10]),
+            *(f"Imported by: {fp}" for fp in import_dependents[:10]),
+        ],
+    )
+    await emit_sources(sources_list)
+    await emit_trace(
+        "synthesis",
+        "Drafting blast radius analysis",
+        "Summarizing affected callers, files, and risk areas…",
+        status="active",
+    )
     response = await llm.ainvoke(messages, config={"tags": ["final_answer"]})
     trace_steps = [
         {
@@ -173,7 +213,6 @@ async def blast_radius_node(state: AgentState) -> Dict[str, Any]:
             ],
         },
     ]
-    sources_list = [{"file_path": fp} for fp in list(dict.fromkeys([*sorted(matched_full_paths), *import_dependents]))[:15]]
     if hasattr(response, "additional_kwargs"):
         response.additional_kwargs["sources"] = sources_list
         response.additional_kwargs["trace_steps"] = trace_steps

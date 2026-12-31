@@ -96,6 +96,7 @@ class ChatMessageResponse(BaseModel):
     created_at: datetime
     sources: list[CodeSource] = Field(default_factory=list)
     trace: list[TraceStep] = Field(default_factory=list)
+    feedback: Literal["thumbs_up", "thumbs_down"] | None = None
 
 
 class ChatHistoryResponse(BaseModel):

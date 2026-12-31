@@ -2,7 +2,8 @@
 
 import { useState, useRef, useEffect } from "react";
 import Link from "next/link";
-import { ArrowUp, AlertCircle, KeyRound } from "lucide-react";
+import { ArrowUp, AlertCircle, KeyRound, Square } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import ModelSelector from "./ModelSelector";
 import { getRateLimitStatus } from "@/app/lib/api";
 import { useSubscription } from "@/app/lib/useSubscription";
@@ -14,6 +15,7 @@ import { cn } from "@/lib/utils";
 interface ChatInputProps {
   repoId?: string;
   onSend: (value: string) => void;
+  onStop?: () => void;
   disabled: boolean;
   initialValue?: string;
   onLimitReached?: () => void;
@@ -22,6 +24,7 @@ interface ChatInputProps {
 export default function ChatInput({
   repoId,
   onSend,
+  onStop,
   disabled,
   initialValue = "",
   onLimitReached,
@@ -138,9 +141,9 @@ export default function ChatInput({
 
       <div
         className={cn(
-          "rounded-[var(--radius-lg)] border border-[var(--border-default)] bg-[var(--bg-surface)] p-2.5 shadow-[var(--shadow-sm)] transition-[border-color,box-shadow] duration-[var(--dur-micro)]",
+          "rounded-[12px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2.5 shadow-[0_2px_12px_-4px_rgba(6,35,20,0.08)] transition-[border-color,box-shadow] duration-[var(--dur-micro)]",
           !isLimitReached &&
-            "focus-within:border-[var(--accent)] focus-within:shadow-[0_0_0_3px_rgba(15,122,77,0.10)]"
+            "focus-within:border-[var(--accent)] focus-within:shadow-[0_0_0_3px_rgba(17,141,79,0.10),0_4px_16px_-6px_rgba(6,35,20,0.10)]"
         )}
       >
         <textarea
@@ -161,10 +164,10 @@ export default function ChatInput({
               ? "Daily limit reached. Add an API key or upgrade to continue."
               : "Ask anything about this codebase…"
           }
-          className="min-h-[44px] max-h-[160px] w-full resize-none bg-transparent px-2 py-1.5 text-[14px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:outline-none disabled:cursor-not-allowed disabled:text-[var(--text-tertiary)]"
+          className="min-h-[42px] max-h-[160px] w-full resize-none bg-transparent px-1.5 py-1 text-[14.5px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:outline-none disabled:cursor-not-allowed disabled:text-[var(--text-tertiary)]"
         />
 
-        <div className="mt-1.5 flex items-center justify-between gap-2 px-1">
+        <div className="mt-1.5 flex items-center justify-between gap-2 px-0.5">
           <div className="flex flex-wrap items-center gap-2">
             <ModelSelector />
             {rateLimit && !isPremiumUser && isDefaultModel && (
@@ -182,19 +185,51 @@ export default function ChatInput({
               </Badge>
             )}
             {isPremiumUser && (
-              <Badge variant="default">Pro</Badge>
+              <span className="inline-flex h-5 items-center gap-1 rounded-[2px] bg-[#062314] px-1.5 font-mono text-[10px] font-medium text-white">
+                <span className="size-1.5 rounded-full bg-[#4DEA9C]" aria-hidden="true" />
+                Pro
+              </span>
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={handleSubmit}
-            disabled={disabled || !value.trim() || isLimitReached}
-            aria-label="Send message"
-            className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-white shadow-[var(--shadow-xs)] transition-[background-color,transform,opacity] duration-[var(--dur-micro)] ease-[var(--ease-out)] hover:bg-[var(--accent-hover)] active:scale-[0.94] disabled:cursor-not-allowed disabled:bg-[var(--bg-hover)] disabled:text-[var(--text-disabled)] disabled:shadow-none"
-          >
-            <ArrowUp className="size-4" aria-hidden="true" />
-          </button>
+          <div className="flex items-center gap-2">
+            <span className="hidden font-mono text-[10.5px] text-[var(--text-tertiary)] sm:inline">
+              {disabled ? "Generating…" : "Enter to send · Shift+Enter new line"}
+            </span>
+            <AnimatePresence mode="wait" initial={false}>
+              {disabled && onStop ? (
+                <motion.button
+                  key="stop"
+                  type="button"
+                  onClick={onStop}
+                  aria-label="Stop generating"
+                  title="Stop generating"
+                  initial={{ opacity: 0, scale: 0.9 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.9 }}
+                  transition={{ duration: 0.14, ease: [0.23, 1, 0.32, 1] }}
+                  className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#062314] text-white transition-[background-color,transform] duration-[var(--dur-press)] hover:bg-[#0D3822] active:scale-[0.92]"
+                >
+                  <Square className="size-3 fill-current" aria-hidden="true" />
+                </motion.button>
+              ) : (
+                <motion.button
+                  key="send"
+                  type="button"
+                  onClick={handleSubmit}
+                  disabled={disabled || !value.trim() || isLimitReached}
+                  aria-label="Send message"
+                  initial={{ opacity: 0, scale: 0.9 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.9 }}
+                  transition={{ duration: 0.14, ease: [0.23, 1, 0.32, 1] }}
+                  className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--accent)] text-white shadow-[var(--shadow-xs)] transition-[background-color,transform,opacity] duration-[var(--dur-press)] ease-[var(--ease-out)] hover:bg-[var(--accent-hover)] active:scale-[0.92] disabled:cursor-not-allowed disabled:bg-[var(--bg-hover)] disabled:text-[var(--text-disabled)] disabled:shadow-none"
+                >
+                  <ArrowUp className="size-4" aria-hidden="true" />
+                </motion.button>
+              )}
+            </AnimatePresence>
+          </div>
         </div>
       </div>
     </div>
