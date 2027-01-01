@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 import inngest
-from fastapi import APIRouter, Depends, HTTPException, Query, status, UploadFile, File, Form
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status, UploadFile, File, Form
 
 from app.api.dependencies import require_auth, get_pg, AuthenticatedUser
 from app.db.pg_client import SupabasePGClient
@@ -194,6 +194,77 @@ async def sync_repo(
         with open("sync_error.log", "a") as f:
             f.write(traceback.format_exc() + "\n")
         raise HTTPException(status_code=500, detail="Internal Server Error")
+
+
+@router.post(
+    "/{repo_id}/sync",
+    response_model=RepoSyncResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Trigger manual incremental sync",
+    description="On-demand incremental sync for an existing GitHub repository (uses GitHub Compare API after initial clone).",
+    responses={
+        202: {"description": "Incremental sync job queued"},
+        400: {"model": ErrorResponse, "description": "Local repositories cannot use GitHub API sync"},
+        404: {"model": ErrorResponse, "description": "Repository not found"},
+        409: {"model": ErrorResponse, "description": "Repository is already being synced"},
+    },
+)
+async def resync_repo_by_id(
+    repo_id: UUID,
+    payload: dict | None = Body(default=None),
+    user: AuthenticatedUser = Depends(require_auth),
+    pg: SupabasePGClient = Depends(get_pg),
+) -> RepoSyncResponse:
+    """Queue an on-demand incremental sync for an existing tracked GitHub repository."""
+    str_id = str(repo_id)
+    repo_row = await pg.get_repo(repo_id=str_id, user_id=user.id)
+    if not repo_row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Repository not found.")
+
+    github_url = str(repo_row.get("github_url") or "")
+    if not github_url.startswith("https://github.com/"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Incremental GitHub sync is only supported for GitHub repositories.",
+        )
+
+    if repo_row.get("status") in ("queued", "processing"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Repository is already being synced (status: {repo_row.get('status')}).",
+        )
+
+    body = payload or {}
+    updated = await pg.update_repo_status(
+        repo_id=str_id,
+        user_id=user.id,
+        status="queued",
+        detailed_status="queued",
+        error_message=None,
+    )
+
+    event_data: dict = {
+        "repo_id": str_id,
+        "user_id": user.id,
+        "repo_url": github_url,
+        "branch": repo_row.get("branch") or "main",
+        "trigger": "manual",
+        "force": bool(body.get("force", False)),
+    }
+    if body.get("github_token"):
+        event_data["github_token"] = body["github_token"]
+
+    await inngest_client.send(
+        inngest.Event(name="repo/sync.requested", data=event_data)
+    )
+
+    return RepoSyncResponse(
+        repo_id=str_id,
+        status="queued",
+        detailed_status="queued",
+        message="Repository queued for incremental GitHub sync.",
+        queued_at=updated.get("created_at", datetime.now(timezone.utc)),
+    )
 
 
 @router.post(

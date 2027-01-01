@@ -44,6 +44,12 @@ class Settings(BaseSettings):
     # ── Gemini Context Cache settings ──────────────────────────────────────
     GEMINI_CONTEXT_MODEL: str = "gemini-3.5-flash-lite"
 
+    # ── GitHub Incremental Sync & Webhooks ─────────────────────────────────
+    GITHUB_TOKEN: str = ""
+    GITHUB_WEBHOOK_SECRET: str = ""
+    SYNC_MAX_FILE_BYTES: int = 1_048_576  # 1 MB (notebooks allow up to 25 MB)
+    SYNC_BLOB_CONCURRENCY: int = 10
+
     # ── Plan Limits ──────────────────────────────────────────────────────
     # Free tier
     FREE_DAILY_MSG_LIMIT: int = 3

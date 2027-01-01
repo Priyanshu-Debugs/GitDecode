@@ -39,6 +39,7 @@ class SupabasePGClient:
     def __init__(self, supabase_url: str, service_role_key: str) -> None:
         self._client: SupabaseClient = create_client(supabase_url, service_role_key)
         self._has_trace_column: bool | None = None
+        self._has_commit_meta_column: bool | None = None
         logger.info("Supabase client initialized for %s", supabase_url)
 
     def _check_trace_column(self) -> bool:
@@ -52,6 +53,18 @@ class SupabasePGClient:
             logger.info("chat_messages.trace column not present; skipping trace persistence.")
             self._has_trace_column = False
         return self._has_trace_column
+
+    def _check_commit_meta_column(self) -> bool:
+        """Check once whether optional repos.last_commit_meta JSONB column exists."""
+        if self._has_commit_meta_column is not None:
+            return self._has_commit_meta_column
+        try:
+            self._client.table("repos").select("last_commit_meta").limit(1).execute()
+            self._has_commit_meta_column = True
+        except Exception:
+            logger.info("repos.last_commit_meta column not present; using standard commit fields only.")
+            self._has_commit_meta_column = False
+        return self._has_commit_meta_column
 
     # ══════════════════════════════════════════════════════════════════════
     #  Repos
@@ -221,6 +234,16 @@ class SupabasePGClient:
         )
         logger.info("Deleted repo %s for user %s", repo_id, user_id)
 
+    async def get_repos_by_url(self, github_url: str) -> list[dict[str, Any]]:
+        """Fetch all repositories matching a GitHub URL across users (for push webhooks)."""
+        clean_target = github_url.rstrip("/").removesuffix(".git").lower()
+        response = self._client.table("repos").select("*").execute()
+        rows = response.data or []
+        return [
+            r for r in rows
+            if r.get("github_url", "").rstrip("/").removesuffix(".git").lower() == clean_target
+        ]
+
     async def update_repo_sync_commit(
         self,
         repo_id: str,
@@ -228,28 +251,23 @@ class SupabasePGClient:
         commit_sha: str,
         commit_msg: str | None = None,
         changed_files: list[str] | None = None,
+        commit_meta: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Persist the HEAD commit SHA, commit message, changed files, and sync timestamp after a successful sync.
+        """Persist the HEAD commit SHA, commit message, changed files, and sync timestamp.
 
-        Args:
-            repo_id: The repository UUID.
-            user_id: The owner's user UUID.
-            commit_sha: The full git commit SHA captured at sync time.
-            commit_msg: The commit subject/message.
-            changed_files: List of file paths that changed in this commit (from git diff).
-
-        Returns:
-            The updated row as a dictionary.
+        When ``changed_files`` is ``None``, existing ``last_commit_changed_files`` is preserved.
         """
         from datetime import datetime, timezone
         update_data: dict[str, Any] = {
             "last_synced_commit": commit_sha,
             "last_synced_at": datetime.now(timezone.utc).isoformat(),
         }
-        if commit_msg:
+        if commit_msg is not None:
             update_data["last_synced_commit_msg"] = commit_msg
         if changed_files is not None:
             update_data["last_commit_changed_files"] = changed_files
+        if commit_meta is not None and self._check_commit_meta_column():
+            update_data["last_commit_meta"] = commit_meta
 
         response = (
             self._client.table("repos")
@@ -461,6 +479,28 @@ class SupabasePGClient:
         """Delete all files for a repository."""
         self._client.table("repo_files").delete().eq("repo_id", repo_id).eq("user_id", user_id).execute()
         logger.info("Deleted repository files for repo %s, user %s", repo_id, user_id)
+
+    async def delete_repo_files_by_paths(
+        self,
+        repo_id: str,
+        user_id: str,
+        file_paths: list[str],
+    ) -> None:
+        """Delete multiple file records from repo_files in batched requests."""
+        if not file_paths:
+            return
+        batch_size = 50
+        for i in range(0, len(file_paths), batch_size):
+            batch = file_paths[i: i + batch_size]
+            (
+                self._client.table("repo_files")
+                .delete()
+                .eq("repo_id", repo_id)
+                .eq("user_id", user_id)
+                .in_("file_path", batch)
+                .execute()
+            )
+        logger.info("Deleted %d file records from repo %s", len(file_paths), repo_id)
 
     async def delete_repo_file_by_path(
         self,

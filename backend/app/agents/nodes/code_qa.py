@@ -1,6 +1,7 @@
 import logging
 import asyncio
 import os
+from datetime import datetime, timedelta, timezone
 from typing import Dict, Any
 from langchain_core.messages import AIMessage, SystemMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
@@ -17,6 +18,22 @@ from app.services.context_caching import ContextCacheManager
 from app.services.llm_factory import resolve_llm_from_state
 
 logger = logging.getLogger(__name__)
+
+_IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def _format_ist(iso_value: str | None) -> str:
+    """Convert an ISO-8601 timestamp string to human-readable IST."""
+    if not iso_value:
+        return "N/A"
+    raw = str(iso_value).strip()
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(_IST).strftime("%d %b %Y, %I:%M %p IST")
+    except ValueError:
+        return raw
 
 async def code_qa_node(state: AgentState) -> Dict[str, Any]:
     """
@@ -66,6 +83,35 @@ async def code_qa_node(state: AgentState) -> Dict[str, Any]:
     commit_keywords = ["commit", "commits", "changed", "changes", "latest commit", "last commit", "recent changes", "what changed"]
     is_commit_query = any(kw in query_lower for kw in commit_keywords)
 
+    # Pure commit-metadata questions (e.g. "tell me the latest commit") can be answered
+    # directly from DB without burning LLM tokens on full repository source files.
+    pure_commit_meta_phrases = (
+        "latest commit",
+        "last commit",
+        "recent commit",
+        "commit sha",
+        "commit hash",
+        "commit message",
+        "which commit",
+    )
+    wants_code_diff = any(
+        kw in query_lower
+        for kw in (
+            "what changed",
+            "explain the change",
+            "explain changes",
+            "explain what changed",
+            "code change",
+            "code changes",
+            "show diff",
+            "the diff",
+            "in detail",
+            "walk through",
+            "summarize the change",
+        )
+    )
+    is_pure_commit_meta_query = any(p in query_lower for p in pure_commit_meta_phrases) and not wants_code_diff
+
     repo_info = await pg_client.get_repo(repo_id, user_id) if is_commit_query else None
     commit_info_str = ""
 
@@ -74,20 +120,140 @@ async def code_qa_node(state: AgentState) -> Dict[str, Any]:
         commit_msg = repo_info.get("last_synced_commit_msg")
         synced_at = repo_info.get("last_synced_at")
         changed_files = repo_info.get("last_commit_changed_files") or []
+        commit_meta = repo_info.get("last_commit_meta") or {}
 
-        if commit_sha or commit_msg or changed_files:
+        if is_pure_commit_meta_query:
+            await emit_trace(
+                "commit_lookup",
+                "Loaded latest commit from database",
+                f"Commit {commit_sha[:7]}" if commit_sha else "No commit metadata recorded yet",
+                status="complete",
+            )
+            if not (commit_sha or commit_msg or commit_meta):
+                return {
+                    "messages": [
+                        AIMessage(
+                            content="No synced commit metadata is recorded in the database for this repository yet. Please trigger a re-sync and try again.",
+                            additional_kwargs={"sources": [], "trace_steps": []},
+                        )
+                    ]
+                }
+
+            added = commit_meta.get("added") or []
+            modified = commit_meta.get("modified") or []
+            deleted = commit_meta.get("deleted") or []
+            author_name = commit_meta.get("author_name") or commit_meta.get("author_login")
+            committed_at = commit_meta.get("committed_at")
+            branch_name = commit_meta.get("branch") or repo_info.get("branch") or "main"
+            is_initial = bool(commit_meta.get("initial_snapshot"))
+
+            committed_at_ist = _format_ist(committed_at) if committed_at else None
+            synced_at_ist = _format_ist(synced_at) if synced_at else None
+
+            # Keep the markdown body concise and place changed files in the expandable Sources drawer.
+            commit_sources: list[dict[str, str]] = []
+            seen_source_paths: set[str] = set()
+
+            def _add_commit_source(path: str, status: str) -> None:
+                clean = str(path).strip()
+                if clean and clean not in seen_source_paths:
+                    seen_source_paths.add(clean)
+                    commit_sources.append({"file_path": clean, "node_type": status})
+
+            for p in added:
+                _add_commit_source(p, "added")
+            for p in modified:
+                _add_commit_source(p, "modified")
+            for p in deleted:
+                _add_commit_source(p, "deleted")
+            if not commit_sources and not is_initial:
+                for cf in changed_files:
+                    _add_commit_source(cf, "changed")
+
+            lines = [
+                "### Latest Synced Commit",
+                "",
+                f"- **SHA:** `{commit_sha}`" if commit_sha else "- **SHA:** N/A",
+                f"- **Branch:** `{branch_name}`",
+                f"- **Message:** {commit_msg or 'N/A'}",
+            ]
+            if author_name:
+                lines.append(f"- **Author:** {author_name}")
+            if committed_at_ist:
+                lines.append(f"- **Committed At:** {committed_at_ist}")
+            if synced_at_ist:
+                lines.append(f"- **Last Synced At:** {synced_at_ist}")
+
+            if added or modified or deleted:
+                summary_parts = []
+                if added:
+                    summary_parts.append(f"{len(added)} added")
+                if modified:
+                    summary_parts.append(f"{len(modified)} modified")
+                if deleted:
+                    summary_parts.append(f"{len(deleted)} deleted")
+                lines.append(f"- **Changes:** {' · '.join(summary_parts)}")
+            elif is_initial:
+                lines.append("")
+                lines.append("_This commit was captured as the initial full repository snapshot. Subsequent commits will show exact added, modified, and deleted files._")
+            elif commit_sources:
+                lines.append(f"- **Changed Files:** {len(commit_sources)}")
+
+            if commit_sources:
+                await emit_sources(commit_sources)
+
+            return {
+                "messages": [
+                    AIMessage(
+                        content="\n".join(lines),
+                        additional_kwargs={
+                            "sources": commit_sources,
+                            "trace_steps": [
+                                {
+                                    "title": "Read commit metadata from database",
+                                    "summary": f"Returned commit {commit_sha[:7]} without calling the LLM" if commit_sha else "Returned stored repo commit metadata",
+                                    "details": [f"Branch: {branch_name}", f"Changed files tracked: {len(commit_sources)}"],
+                                }
+                            ],
+                        },
+                    )
+                ]
+            }
+
+        if commit_sha or commit_msg or changed_files or commit_meta:
+            added = commit_meta.get("added") or []
+            modified = commit_meta.get("modified") or []
+            deleted = commit_meta.get("deleted") or []
+            author_name = commit_meta.get("author_name") or commit_meta.get("author_login")
+            committed_at = commit_meta.get("committed_at")
+
             commit_info_parts = [
-                "=== LATEST SYNCED COMMIT METADATA ===",
+                "=== LATEST SYNCED COMMIT METADATA (FROM DATABASE) ===",
                 f"Commit SHA: {commit_sha or 'N/A'}",
                 f"Commit Message: {commit_msg or 'N/A'}",
-                f"Last Synced At: {synced_at or 'N/A'}",
-                f"Files Changed in Latest Commit ({len(changed_files)} files):",
+                *([f"Author: {author_name}"] if author_name else []),
+                *([f"Committed At: {_format_ist(committed_at)}"] if committed_at else []),
+                f"Last Synced At: {_format_ist(synced_at) if synced_at else 'N/A'}",
             ]
-            for cf in changed_files:
-                commit_info_parts.append(f"  - {cf}")
+            if added or modified or deleted:
+                if added:
+                    commit_info_parts.append(f"Added ({len(added)}): " + ", ".join(added[:30]) + (f" ... (+{len(added) - 30} more)" if len(added) > 30 else ""))
+                if modified:
+                    commit_info_parts.append(f"Modified ({len(modified)}): " + ", ".join(modified[:30]) + (f" ... (+{len(modified) - 30} more)" if len(modified) > 30 else ""))
+                if deleted:
+                    commit_info_parts.append(f"Deleted ({len(deleted)}): " + ", ".join(deleted[:30]) + (f" ... (+{len(deleted) - 30} more)" if len(deleted) > 30 else ""))
+            else:
+                display_changed = changed_files[:30]
+                commit_info_parts.append(f"Files Changed in Latest Commit ({len(changed_files)} files):")
+                for cf in display_changed:
+                    commit_info_parts.append(f"  - {cf}")
+                if len(changed_files) > 30:
+                    commit_info_parts.append(f"  - ... (+{len(changed_files) - 30} more files)")
+
             commit_info_parts.append(
-                "\nINSTRUCTION: Answer the user's question about the latest commit using the commit SHA, message, "
-                "and changed files metadata above. Explain what changed across these files based on their contents."
+                "\nINSTRUCTION: Answer the user's question about the latest synced commit strictly from the "
+                "database metadata above and the retrieved contents of active files. For any deleted file, "
+                "state that it was removed in this commit without inventing its previous code."
             )
             commit_info_str = "\n".join(commit_info_parts) + "\n\n"
 
@@ -101,14 +267,17 @@ async def code_qa_node(state: AgentState) -> Dict[str, Any]:
     routing_res = await router.route_query(user_query, graph_data, all_files)
     target_files = routing_res.get("files", [])
 
-    # If commit query, include changed files in target files so their contents are retrieved
+    # If commit query, include up to 10 changed files so we never dump an entire initial-clone repo into target_files
     if is_commit_query and repo_info and repo_info.get("last_commit_changed_files"):
-        for cf in repo_info["last_commit_changed_files"]:
-            # Find matching file path in repo
-            for f in all_files:
-                if f == cf or f.endswith("/" + cf) or f.split("/")[-1] == cf.split("/")[-1]:
-                    if f not in target_files:
-                        target_files.append(f)
+        raw_changed = repo_info["last_commit_changed_files"]
+        # Initial legacy snapshots stored every repo file here — only auto-include small diffs.
+        if len(raw_changed) <= 15:
+            for cf in raw_changed[:10]:
+                for f in all_files:
+                    if f == cf or f.endswith("/" + cf) or f.split("/")[-1] == cf.split("/")[-1]:
+                        if f not in target_files:
+                            target_files.append(f)
+                            break
 
     logger.info("AST Router identified entry files: %s", target_files)
 
@@ -260,8 +429,12 @@ async def code_qa_node(state: AgentState) -> Dict[str, Any]:
     logger.info("Caching not used. Running standard full context query.")
     
     # Respect model context window safely (handle llm_config=None)
+    # Cap Google fallback payloads to ~240K chars (~60K tokens) so a single turn cannot
+    # immediately blow past Gemini Free Tier's 250K input-tokens/minute quota.
     context_window = (state.get("llm_config") or {}).get("context_window", 1_000_000)
     max_chars = int(context_window * 3)  # Approx 1 token = 4 chars, reserving ~25% for safety
+    if provider == "google":
+        max_chars = min(max_chars, 240_000)
 
     # Separate the user's exact target files from their graph neighbors
     # so the model has a clear hierarchy and doesn't treat neighbors as primary.
@@ -333,10 +506,18 @@ async def code_qa_node(state: AgentState) -> Dict[str, Any]:
     try:
         response = await llm.ainvoke(messages, config={"tags": ["final_answer"]})
     except Exception as e:
-        import traceback
-        error_msg = f"ERROR IN CODE QA API: {str(e)}\n\nTraceback:\n{traceback.format_exc()}"
-        from langchain_core.messages import AIMessage
-        response = AIMessage(content=error_msg)
+        logger.exception("Error in code_qa_node LLM invocation: %s", e)
+        err_text = str(e)
+        if "429" in err_text or "RESOURCE_EXHAUSTED" in err_text:
+            friendly_msg = (
+                "The AI model hit its rate limit (too many input tokens per minute on the current plan). "
+                "Please wait about 30–60 seconds and retry, or switch to another model."
+            )
+        else:
+            friendly_msg = (
+                "Something went wrong while generating the answer. Please try again in a moment."
+            )
+        response = AIMessage(content=friendly_msg)
         
     sources_list = [{"file_path": f} for f in list(depth_1)]
     trace_steps = [

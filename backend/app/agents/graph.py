@@ -39,7 +39,26 @@ async def supervisor_node(state: AgentState) -> dict:
         user_query = state["messages"][-1].content
         if hasattr(user_query, "content"):
             user_query = user_query.content
-            
+
+    # Fast deterministic route for commit-metadata questions so short queries like
+    # "Tell me the latest commit." never get misclassified as GUARDRAIL or burn LLM quota.
+    q_lower = str(user_query or "").lower()
+    _commit_phrases = (
+        "latest commit",
+        "last commit",
+        "recent commit",
+        "commit sha",
+        "commit hash",
+        "commit message",
+        "which commit",
+    )
+    _viz_phrases = ("diagram", "visualize", "chart", "draw", "graph")
+    if any(p in q_lower for p in _commit_phrases) and not any(v in q_lower for v in _viz_phrases):
+        return {
+            "routing_decision": RouteEnum.QA.value,
+            "routing_reason": "Routed commit metadata question directly to QA database lookup.",
+        }
+
     system_msg = SystemMessage(content=SUPERVISOR_PROMPT)
     classification_prompt = f"User Query: {user_query}"
     reason = ""

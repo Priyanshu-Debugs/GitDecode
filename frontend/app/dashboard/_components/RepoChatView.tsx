@@ -236,7 +236,16 @@ function splitPath(filePath: string): { name: string; dir: string } {
   return { name: clean.slice(idx + 1), dir: clean.slice(0, idx) };
 }
 
-/** Box-free, minimal expandable/collapsible Sources section. */
+const COMMIT_NODE_TYPES = new Set(["added", "modified", "deleted", "changed"]);
+
+function isCommitSourcesList(sources: NormalizedSource[]): boolean {
+  return (
+    sources.length > 0 &&
+    sources.every((s) => Boolean(s.node_type && COMMIT_NODE_TYPES.has(s.node_type)))
+  );
+}
+
+/** Box-free, minimal expandable/collapsible Sources or Changed Files section. */
 function SourcesAccordion({
   sources,
   onOpenFile,
@@ -247,11 +256,30 @@ function SourcesAccordion({
   const [open, setOpen] = useState(false);
   const [copiedAll, setCopiedAll] = useState(false);
 
-  const previewNames = useMemo(
-    () => sources.slice(0, 3).map((s) => splitPath(s.file_path).name),
-    [sources]
-  );
-  const extraCount = Math.max(0, sources.length - previewNames.length);
+  const isCommitList = useMemo(() => isCommitSourcesList(sources), [sources]);
+
+  const statusCounts = useMemo(() => {
+    const counts = { added: 0, modified: 0, deleted: 0 };
+    for (const s of sources) {
+      if (s.node_type === "added") counts.added += 1;
+      else if (s.node_type === "modified") counts.modified += 1;
+      else if (s.node_type === "deleted") counts.deleted += 1;
+    }
+    return counts;
+  }, [sources]);
+
+  const previewText = useMemo(() => {
+    if (isCommitList && (statusCounts.added || statusCounts.modified || statusCounts.deleted)) {
+      const parts: string[] = [];
+      if (statusCounts.added) parts.push(`${statusCounts.added} added`);
+      if (statusCounts.modified) parts.push(`${statusCounts.modified} modified`);
+      if (statusCounts.deleted) parts.push(`${statusCounts.deleted} deleted`);
+      return parts.join(" · ");
+    }
+    const previewNames = sources.slice(0, 3).map((s) => splitPath(s.file_path).name);
+    const extraCount = Math.max(0, sources.length - previewNames.length);
+    return `${previewNames.join(", ")}${extraCount > 0 ? ` +${extraCount}` : ""}`;
+  }, [isCommitList, sources, statusCounts]);
 
   const handleCopyPaths = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -274,15 +302,14 @@ function SourcesAccordion({
           className="group/stoggle inline-flex min-w-0 cursor-pointer items-center gap-2 py-1 text-left text-[12.5px] font-medium text-[var(--text-tertiary)] transition-colors duration-[var(--dur-micro)] hover:text-[var(--text-primary)]"
         >
           <span className="text-[var(--text-secondary)] group-hover/stoggle:text-[var(--text-primary)]">
-            Sources
+            {isCommitList ? "Changed files" : "Sources"}
           </span>
           <span className="font-mono text-[11.5px] text-[var(--text-tertiary)] tabular-nums">
             {sources.length}
           </span>
           {!open && (
             <span className="hidden truncate font-mono text-[11px] font-normal text-[var(--text-tertiary)]/80 sm:inline">
-              {previewNames.join(", ")}
-              {extraCount > 0 ? ` +${extraCount}` : ""}
+              {previewText}
             </span>
           )}
           <ChevronRight
@@ -327,37 +354,86 @@ function SourcesAccordion({
                     : `L${src.start_line}`
                   : null;
               const target = src.start_line ? `${src.file_path}:${src.start_line}` : src.file_path;
-              return (
-                <li key={src.file_path}>
-                  <button
-                    type="button"
-                    onClick={() => onOpenFile(target)}
-                    className="group/src flex w-full cursor-pointer items-center justify-between gap-3 py-1.5 text-left transition-colors duration-[var(--dur-micro)] hover:text-[var(--accent)]"
-                  >
-                    <div className="flex min-w-0 items-center gap-2">
-                      <FileCode2
-                        className="size-3.5 shrink-0 text-[var(--text-tertiary)] transition-colors group-hover/src:text-[var(--accent)]"
-                        aria-hidden="true"
-                      />
-                      <span className="truncate text-[12.5px] font-medium text-[var(--text-primary)] group-hover/src:text-[var(--accent)]">
-                        {name}
+              const status = isCommitList ? src.node_type : undefined;
+              const isDeleted = status === "deleted";
+              const statusBadgeClass =
+                status === "added"
+                  ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                  : status === "modified"
+                    ? "bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                    : status === "deleted"
+                      ? "bg-rose-500/10 text-rose-600 dark:text-rose-400"
+                      : "bg-[var(--bg-subtle)] text-[var(--text-tertiary)]";
+
+              const rowContent = (
+                <>
+                  <div className="flex min-w-0 items-center gap-2">
+                    <FileCode2
+                      className={cn(
+                        "size-3.5 shrink-0 text-[var(--text-tertiary)] transition-colors",
+                        !isDeleted && "group-hover/src:text-[var(--accent)]"
+                      )}
+                      aria-hidden="true"
+                    />
+                    <span
+                      className={cn(
+                        "truncate text-[12.5px] font-medium",
+                        isDeleted
+                          ? "text-[var(--text-tertiary)] line-through"
+                          : "text-[var(--text-primary)] group-hover/src:text-[var(--accent)]"
+                      )}
+                    >
+                      {name}
+                    </span>
+                    {status && (
+                      <span
+                        className={cn(
+                          "shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium capitalize leading-none",
+                          statusBadgeClass
+                        )}
+                      >
+                        {status}
                       </span>
-                      {lineLabel && (
-                        <span className="shrink-0 font-mono text-[10.5px] text-[var(--accent)] tabular-nums">
-                          {lineLabel}
-                        </span>
-                      )}
-                      {dir && (
-                        <span className="hidden truncate font-mono text-[11px] text-[var(--text-tertiary)] sm:inline">
-                          {dir}
-                        </span>
-                      )}
-                    </div>
+                    )}
+                    {lineLabel && (
+                      <span className="shrink-0 font-mono text-[10.5px] text-[var(--accent)] tabular-nums">
+                        {lineLabel}
+                      </span>
+                    )}
+                    {dir && (
+                      <span className="hidden truncate font-mono text-[11px] text-[var(--text-tertiary)] sm:inline">
+                        {dir}
+                      </span>
+                    )}
+                  </div>
+                  {isDeleted ? (
+                    <span className="shrink-0 text-[10.5px] text-[var(--text-tertiary)]">
+                      Removed
+                    </span>
+                  ) : (
                     <ArrowUpRight
                       className="size-3.5 shrink-0 text-[var(--text-tertiary)] opacity-0 transition-[transform,color,opacity] duration-[var(--dur-micro)] group-hover/src:translate-x-0.5 group-hover/src:-translate-y-0.5 group-hover/src:text-[var(--accent)] group-hover/src:opacity-100"
                       aria-hidden="true"
                     />
-                  </button>
+                  )}
+                </>
+              );
+
+              return (
+                <li key={`${src.file_path}:${status || "src"}`}>
+                  {isDeleted ? (
+                    <div className="flex w-full items-center justify-between gap-3 py-1.5 text-left">
+                      {rowContent}
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onOpenFile(target)}
+                      className="group/src flex w-full cursor-pointer items-center justify-between gap-3 py-1.5 text-left transition-colors duration-[var(--dur-micro)] hover:text-[var(--accent)]"
+                    >
+                      {rowContent}
+                    </button>
+                  )}
                 </li>
               );
             })}
@@ -568,9 +644,16 @@ export function RepoChatView({
             : m.content;
         const heading = m.role === "user" ? "## You" : "## GitDecode";
         const srcs = normalizeSources(m.sources);
+        const srcHeading = isCommitSourcesList(srcs) ? "Changed files" : "Sources";
         const srcBlock =
           srcs.length > 0
-            ? `\n\n**Sources:**\n${srcs.map((s) => `- \`${s.file_path}\``).join("\n")}`
+            ? `\n\n**${srcHeading}:**\n${srcs
+                .map((s) =>
+                  isCommitSourcesList(srcs) && s.node_type
+                    ? `- \`${s.file_path}\` (${s.node_type})`
+                    : `- \`${s.file_path}\``
+                )
+                .join("\n")}`
             : "";
         return `${heading}\n\n${clean}${srcBlock}`;
       })
