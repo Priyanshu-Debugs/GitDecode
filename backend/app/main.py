@@ -70,7 +70,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Supabase / PostgreSQL
     pg_client = SupabasePGClient(
         supabase_url=settings.SUPABASE_URL,
-        service_role_key=settings.SUPABASE_SERVICE_ROLE_KEY,
+        service_role_key=settings.SUPABASE_SERVICE_ROLE_KEY.get_secret_value(),
     )
     set_pg_client(pg_client)
 
@@ -92,10 +92,20 @@ app = FastAPI(
     description="AI-powered codebase visualization and analysis tool.",
     version="0.1.0",
     lifespan=lifespan,
-    docs_url="/api/docs",
-    redoc_url="/api/redoc",
-    openapi_url="/api/openapi.json",
+    docs_url="/api/docs" if settings.DEBUG else None,
+    redoc_url="/api/redoc" if settings.DEBUG else None,
+    openapi_url="/api/openapi.json" if settings.DEBUG else None,
 )
+
+# ── Security Response Headers Middleware ─────────────────────────────
+@app.middleware("http")
+async def add_security_headers(request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+    return response
 
 # ── CORS Middleware ──────────────────────────────────────────────────
 
@@ -103,8 +113,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept", "X-Requested-With"],
 )
 
 # ── Router Registration ─────────────────────────────────────────────

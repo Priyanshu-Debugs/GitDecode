@@ -19,8 +19,10 @@ Hybrid clone-once + incremental API sync pipeline:
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -67,6 +69,125 @@ def _force_remove_dir(path: str) -> None:
         pass
 
 
+def _scrub_secrets(text: str) -> str:
+    """Redact potential tokens/credentials from git stderr or error strings."""
+    if not text:
+        return text
+    text = re.sub(r"x-access-token:[^@\s]+@", "x-access-token:***@", text, flags=re.IGNORECASE)
+    text = re.sub(r"(Authorization:\s*(?:Basic|Bearer)\s+)\S+", r"\1***", text, flags=re.IGNORECASE)
+    text = re.sub(r"(gh[pousr]_[A-Za-z0-9_]{10,})", "***", text)
+    return text
+
+
+def _is_within_dir(root_real: str, candidate_path: str) -> bool:
+    """Verify ``candidate_path`` resolves strictly within ``root_real``."""
+    try:
+        target_real = os.path.realpath(candidate_path)
+        return os.path.commonpath([root_real, target_real]) == root_real
+    except ValueError:
+        return False
+
+
+def _safe_extract_zip(
+    zip_path: str,
+    dest_dir: str,
+    max_files: int = 5_000,
+    max_total_bytes: int = 200 * 1024 * 1024,
+    max_single_bytes: int = 25 * 1024 * 1024,
+    max_ratio: float = 100.0,
+) -> None:
+    """Safely extract a ZIP archive with symlink, traversal, and zip-bomb protections."""
+    os.makedirs(dest_dir, exist_ok=True)
+    dest_real = os.path.realpath(dest_dir)
+    total_written = 0
+    file_count = 0
+
+    with zipfile.ZipFile(zip_path, "r") as zip_ref:
+        infos = zip_ref.infolist()
+        if len(infos) > max_files:
+            raise ValueError(f"Archive contains too many entries ({len(infos)} > {max_files}).")
+
+        for info in infos:
+            mode = (info.external_attr >> 16) & 0o170000
+            if mode == stat.S_IFLNK:
+                logger.warning("Skipping symlink entry in uploaded archive: %s", info.filename)
+                continue
+
+            if info.is_dir():
+                continue
+
+            norm_name = info.filename.replace("\\", "/")
+            if norm_name.startswith("/") or re.match(r"^[A-Za-z]:", norm_name):
+                raise ValueError(f"Archive contains unsafe absolute path: {info.filename}")
+            parts = [p for p in norm_name.split("/") if p not in ("", ".")]
+            if not parts or ".." in parts:
+                raise ValueError(f"Archive contains unsafe relative path: {info.filename}")
+
+            file_count += 1
+            if file_count > max_files:
+                raise ValueError(f"Archive exceeds maximum file limit ({max_files}).")
+
+            if info.file_size > 10_240:
+                comp_size = max(1, info.compress_size)
+                if (info.file_size / comp_size) > max_ratio:
+                    raise ValueError("Archive rejected: suspicious compression ratio detected.")
+
+            if info.file_size > max_single_bytes:
+                raise ValueError(f"Archive entry exceeds single-file limit: {info.filename}")
+
+            target_path = os.path.join(dest_dir, *parts)
+            if not _is_within_dir(dest_real, target_path):
+                raise ValueError(f"Archive entry escapes target directory: {info.filename}")
+
+            os.makedirs(os.path.dirname(target_path), exist_ok=True)
+            written_this_file = 0
+            with zip_ref.open(info, "r") as src, open(target_path, "wb") as dst:
+                while True:
+                    chunk = src.read(65_536)
+                    if not chunk:
+                        break
+                    written_this_file += len(chunk)
+                    total_written += len(chunk)
+                    if written_this_file > max_single_bytes:
+                        raise ValueError(f"Extracted file exceeded size limit: {info.filename}")
+                    if total_written > max_total_bytes:
+                        raise ValueError("Archive rejected: total extracted size exceeds limit.")
+                    dst.write(chunk)
+
+
+def _read_file_nofollow(root_real: str, full_path: str, max_bytes: int) -> bytes | None:
+    """Read a regular file only if it is not a symlink and resides inside ``root_real``."""
+    if os.path.islink(full_path):
+        return None
+    if not _is_within_dir(root_real, full_path):
+        return None
+
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(full_path, flags)
+    except OSError:
+        return None
+
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > max_bytes:
+            return None
+        with os.fdopen(fd, "rb") as fb:
+            fd = -1
+            data = fb.read(max_bytes + 1)
+        if len(data) > max_bytes:
+            return None
+        return data
+    except OSError:
+        return None
+    finally:
+        if fd != -1:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
 def _clone_and_parse_full(
     repo_id: str,
     user_id: str,
@@ -76,12 +197,11 @@ def _clone_and_parse_full(
     zip_path: str | None,
     is_local: bool,
     max_file_bytes: int,
+    max_zip_files: int = 5_000,
+    max_zip_extract_bytes: int = 200 * 1024 * 1024,
+    max_zip_ratio: float = 100.0,
 ) -> tuple[list[dict[str, Any]], dict[str, Any], dict[str, Any], str | None, str | None]:
-    """Perform a clean one-time ``git clone --depth 1`` (or local zip extract) and full AST parse.
-
-    Returns:
-        ``(files_to_save, graph_data, stats, head_sha, head_msg)``
-    """
+    """Perform a clean one-time ``git clone --depth 1`` (or local zip extract) and full AST parse."""
     temp_dir = os.path.join(tempfile.gettempdir(), f"gitdecode_{repo_id}")
     _force_remove_dir(temp_dir)
     head_sha: str | None = None
@@ -89,52 +209,77 @@ def _clone_and_parse_full(
 
     try:
         if is_local and zip_path:
-            os.makedirs(temp_dir, exist_ok=True)
-            with zipfile.ZipFile(zip_path, "r") as zip_ref:
-                zip_ref.extractall(temp_dir)
             try:
-                os.remove(zip_path)
-            except OSError:
-                pass
+                _safe_extract_zip(
+                    zip_path=zip_path,
+                    dest_dir=temp_dir,
+                    max_files=max_zip_files,
+                    max_total_bytes=max_zip_extract_bytes,
+                    max_ratio=max_zip_ratio,
+                )
+            finally:
+                try:
+                    os.remove(zip_path)
+                except OSError:
+                    pass
         else:
-            clone_url = repo_url
-            if github_token and "github.com/" in repo_url:
-                clean_target = repo_url.replace("https://github.com/", "").rstrip("/").removesuffix(".git")
-                clone_url = f"https://x-access-token:{github_token}@github.com/{clean_target}.git"
+            if not re.match(r"^https://github\.com/[\w.\-]+/[\w.\-]+(?:\.git)?/?$", repo_url):
+                raise ValueError("Invalid GitHub repository URL.")
 
             git_env = os.environ.copy()
             git_env["GIT_TERMINAL_PROMPT"] = "0"
             git_env["GCM_INTERACTIVE"] = "never"
 
-            cmd = [
-                "git", "-c", "credential.helper=", "clone",
-                "--depth", "1", "--branch", branch, clone_url, temp_dir,
+            # Never check out symlinks, disable fsmonitor/file protocol, pass auth via extraheader (never URL)
+            base_git_args = [
+                "git",
+                "-c", "credential.helper=",
+                "-c", "core.symlinks=false",
+                "-c", "core.fsmonitor=false",
+                "-c", "protocol.file.allow=never",
             ]
-            result = subprocess.run(cmd, capture_output=True, env=git_env)
+            if github_token:
+                basic_auth = base64.b64encode(f"x-access-token:{github_token}".encode("utf-8")).decode("ascii")
+                base_git_args += [
+                    "-c", f"http.https://github.com/.extraheader=Authorization: basic {basic_auth}",
+                ]
+
+            cmd = [
+                *base_git_args,
+                "clone", "--depth", "1", "--branch", branch, "--", repo_url, temp_dir,
+            ]
+            result = subprocess.run(cmd, capture_output=True, env=git_env, timeout=180)
             if result.returncode != 0:
                 logger.warning("Failed to clone branch '%s'; falling back to default branch.", branch)
                 _force_remove_dir(temp_dir)
                 fallback_cmd = [
-                    "git", "-c", "credential.helper=", "clone",
-                    "--depth", "1", clone_url, temp_dir,
+                    *base_git_args,
+                    "clone", "--depth", "1", "--", repo_url, temp_dir,
                 ]
-                result = subprocess.run(fallback_cmd, capture_output=True, env=git_env)
+                result = subprocess.run(fallback_cmd, capture_output=True, env=git_env, timeout=180)
                 if result.returncode != 0:
-                    stderr_text = result.stderr.decode("utf-8", errors="ignore")
-                    raise RuntimeError(f"Git clone failed: {stderr_text}")
+                    stderr_text = _scrub_secrets(result.stderr.decode("utf-8", errors="ignore"))
+                    raise RuntimeError(f"Git clone failed: {stderr_text[:500]}")
 
-            r_sha = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, cwd=temp_dir)
-            r_msg = subprocess.run(["git", "log", "-1", "--format=%s"], capture_output=True, cwd=temp_dir)
+            r_sha = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, cwd=temp_dir, timeout=15)
+            r_msg = subprocess.run(["git", "log", "-1", "--format=%s"], capture_output=True, cwd=temp_dir, timeout=15)
             head_sha = r_sha.stdout.decode("utf-8", errors="ignore").strip() if r_sha.returncode == 0 else None
             head_msg = r_msg.stdout.decode("utf-8", errors="ignore").strip() if r_msg.returncode == 0 else None
 
-        # Walk cloned directory and collect indexable files
+        # Walk cloned directory strictly without following symlinks
+        temp_real = os.path.realpath(temp_dir)
         all_files: list[str] = []
-        for root, _, files_list in os.walk(temp_dir):
+        for root, dirs, files_list in os.walk(temp_dir, followlinks=False):
+            dirs[:] = [
+                d for d in dirs
+                if d != ".git" and not os.path.islink(os.path.join(root, d))
+            ]
             for fname in files_list:
                 full_path = os.path.join(root, fname)
+                if os.path.islink(full_path) or not _is_within_dir(temp_real, full_path):
+                    continue
                 rel_path = os.path.relpath(full_path, temp_dir).replace(os.sep, "/")
-                if should_index_path(rel_path):  # size checked below per file
+                if should_index_path(rel_path):
                     all_files.append(rel_path)
 
         files_to_save: list[dict[str, Any]] = []
@@ -144,12 +289,8 @@ def _clone_and_parse_full(
         for rel_path in sorted(all_files):
             full_path = os.path.join(temp_dir, rel_path)
             per_file_limit = max_bytes_for_path(rel_path, max_file_bytes)
-            try:
-                if os.path.getsize(full_path) > per_file_limit:
-                    continue
-                with open(full_path, "rb") as fb:
-                    raw_bytes = fb.read()
-            except OSError:
+            raw_bytes = _read_file_nofollow(temp_real, full_path, per_file_limit)
+            if raw_bytes is None:
                 continue
 
             if b"\x00" in raw_bytes[:4096]:
@@ -204,16 +345,16 @@ async def _on_sync_failure(ctx: inngest.Context) -> None:
         settings = get_settings()
         pg_client = SupabasePGClient(
             supabase_url=settings.SUPABASE_URL,
-            service_role_key=settings.SUPABASE_SERVICE_ROLE_KEY,
+            service_role_key=settings.SUPABASE_SERVICE_ROLE_KEY.get_secret_value(),
         )
 
-        logger.warning("on_failure: marking repo %s as failed — %s", repo_id, error_msg)
+        logger.warning("on_failure: marking repo %s as failed — %s", repo_id, _scrub_secrets(error_msg))
         await pg_client.update_repo_status(
             repo_id,
             user_id,
             "failed",
             detailed_status="failed",
-            error_message=f"Ingestion failed: {error_msg}",
+            error_message=f"Ingestion failed: {_scrub_secrets(error_msg)[:500]}",
         )
         _force_remove_dir(os.path.join(tempfile.gettempdir(), f"gitdecode_{repo_id}"))
     except Exception as exc:
@@ -246,9 +387,10 @@ async def sync_github_repository(ctx: inngest.Context) -> dict[str, Any]:
     settings = get_settings()
     pg_client = SupabasePGClient(
         supabase_url=settings.SUPABASE_URL,
-        service_role_key=settings.SUPABASE_SERVICE_ROLE_KEY,
+        service_role_key=settings.SUPABASE_SERVICE_ROLE_KEY.get_secret_value(),
     )
-    effective_token = github_token or (settings.GITHUB_TOKEN or None)
+    server_gh_token = settings.GITHUB_TOKEN.get_secret_value().strip() or None
+    effective_token = github_token or server_gh_token
 
     try:
         async def run_sync_step() -> dict[str, Any]:
@@ -341,10 +483,13 @@ async def sync_github_repository(ctx: inngest.Context) -> dict[str, Any]:
                 user_id,
                 repo_url,
                 branch,
-                github_token or (settings.GITHUB_TOKEN or None),
+                github_token or server_gh_token,
                 zip_path,
                 is_local,
                 settings.SYNC_MAX_FILE_BYTES,
+                settings.MAX_ZIP_FILES,
+                settings.MAX_ZIP_EXTRACT_BYTES,
+                settings.MAX_ZIP_COMPRESSION_RATIO,
             )
 
             await _on_status("saving")
@@ -393,16 +538,17 @@ async def sync_github_repository(ctx: inngest.Context) -> dict[str, Any]:
         return await step.run("sync_repository", run_sync_step)
 
     except Exception as e:
-        logger.exception("Ingestion failed for repo %s: %s", repo_id, str(e))
+        safe_err = _scrub_secrets(str(e))
+        logger.exception("Ingestion failed for repo %s: %s", repo_id, safe_err)
         _force_remove_dir(os.path.join(tempfile.gettempdir(), f"gitdecode_{repo_id}"))
 
         async def update_to_failed() -> dict[str, Any]:
             return await pg_client.update_repo_status(
-                repo_id, user_id, "failed", detailed_status="failed", error_message=str(e)
+                repo_id, user_id, "failed", detailed_status="failed", error_message=safe_err[:500]
             )
 
         await step.run("update_status_failed", update_to_failed)
-        return {"status": "failed", "error": str(e), "repo_id": repo_id}
+        return {"status": "failed", "error": safe_err[:500], "repo_id": repo_id}
 
 
 # ── Global Failure & Cancellation Handler ───────────────────────────

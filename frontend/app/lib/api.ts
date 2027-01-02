@@ -796,24 +796,13 @@ export async function getProRequestStatus(): Promise<any> {
 //  Admin Panel APIs
 // ══════════════════════════════════════════════════════════════════════
 
-/** Helper: Get admin auth headers from localStorage */
-function getAdminHeaders(): HeadersInit {
-  const token = typeof window !== "undefined"
-    ? localStorage.getItem("gitdecode_admin_token")
-    : null;
-  return {
-    "Content-Type": "application/json",
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-  };
-}
-
-/** Admin API fetch wrapper */
+/** Admin API fetch wrapper — uses HttpOnly session cookie via credentials: "include" */
 async function adminApiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const headers = getAdminHeaders();
   const res = await fetch(`${API_BASE}${path}`, {
     cache: "no-store",
+    credentials: "include",
     ...options,
-    headers: { ...headers, ...(options.headers || {}) },
+    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
   });
   if (res.status === 204) return undefined as T;
   if (!res.ok) {
@@ -823,10 +812,11 @@ async function adminApiFetch<T>(path: string, options: RequestInit = {}): Promis
   return res.json();
 }
 
-/** Admin login — returns JWT token */
-export async function adminLogin(password: string): Promise<{ token: string; expires_in: number }> {
+/** Admin login — backend sets HttpOnly session cookie */
+export async function adminLogin(password: string): Promise<{ authenticated: boolean; expires_in: number }> {
   const res = await fetch(`${API_BASE}/admin/login`, {
     method: "POST",
+    credentials: "include",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ password }),
   });
@@ -835,6 +825,27 @@ export async function adminLogin(password: string): Promise<{ token: string; exp
     throw new Error(body.detail || "Invalid password");
   }
   return res.json();
+}
+
+/** Check whether the browser holds a valid HttpOnly admin session cookie */
+export async function adminCheckSession(): Promise<boolean> {
+  try {
+    const res = await fetch(`${API_BASE}/admin/session`, {
+      cache: "no-store",
+      credentials: "include",
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/** Admin logout — clears HttpOnly session cookie */
+export async function adminLogout(): Promise<void> {
+  await fetch(`${API_BASE}/admin/logout`, {
+    method: "POST",
+    credentials: "include",
+  }).catch(() => {});
 }
 
 /** Get all Pro requests (admin only) */
@@ -973,9 +984,10 @@ export async function discoverProviderModels(
   provider: string,
   apiKey: string
 ): Promise<{ models: ProviderModelItem[]; valid?: boolean; message?: string }> {
+  const headers = await getAuthHeaders();
   const res = await fetch(`${API_BASE}/providers/models`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify({ provider, api_key: apiKey }),
   });
   if (!res.ok) {
@@ -989,9 +1001,10 @@ export async function validateProviderKey(
   provider: string,
   apiKey: string
 ): Promise<{ valid: boolean; message: string }> {
+  const headers = await getAuthHeaders();
   const res = await fetch(`${API_BASE}/providers/validate`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify({ provider, api_key: apiKey }),
   });
   if (!res.ok) {

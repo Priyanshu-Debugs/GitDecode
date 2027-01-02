@@ -5,6 +5,77 @@ import { Maximize2, ZoomIn, ZoomOut, RotateCcw, Copy, Check, Loader2, AlertCircl
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 
+const BLOCKED_SVG_TAGS = new Set([
+  "script",
+  "iframe",
+  "object",
+  "embed",
+  "applet",
+  "link",
+  "meta",
+  "base",
+  "form",
+  "input",
+  "button",
+  "textarea",
+  "select",
+  "audio",
+  "video",
+  "source",
+]);
+
+function sanitizeMermaidSvg(rawSvg: string): string {
+  if (typeof window === "undefined" || !rawSvg) return "";
+  try {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(rawSvg, "image/svg+xml");
+    if (doc.querySelector("parsererror")) return "";
+
+    doc.querySelectorAll("*").forEach((el) => {
+      const tag = el.tagName.toLowerCase();
+      if (BLOCKED_SVG_TAGS.has(tag)) {
+        el.remove();
+        return;
+      }
+
+      for (const attr of Array.from(el.attributes)) {
+        const name = attr.name.toLowerCase();
+        const val = attr.value.trim();
+
+        // Strip all inline event handlers (onclick, onload, onerror, etc.)
+        if (name.startsWith("on")) {
+          el.removeAttribute(attr.name);
+          continue;
+        }
+
+        // Strip dangerous URL schemes in href/xlink:href/src/formaction
+        if (
+          name === "href" ||
+          name === "xlink:href" ||
+          name === "src" ||
+          name === "action" ||
+          name === "formaction"
+        ) {
+          const lower = val.replace(/[\s\x00-\x1f]/g, "").toLowerCase();
+          if (
+            lower.startsWith("javascript:") ||
+            lower.startsWith("vbscript:") ||
+            lower.startsWith("data:text/html") ||
+            lower.startsWith("data:application/xhtml")
+          ) {
+            el.removeAttribute(attr.name);
+          }
+        }
+      }
+    });
+
+    const svgEl = doc.querySelector("svg");
+    return svgEl ? new XMLSerializer().serializeToString(svgEl) : "";
+  } catch {
+    return "";
+  }
+}
+
 interface MermaidDiagramProps {
   chart: string;
   isDedicatedView?: boolean;
@@ -40,7 +111,7 @@ export function MermaidDiagram({
         mermaid.initialize({
           startOnLoad: false,
           theme: "base",
-          securityLevel: "loose",
+          securityLevel: "strict",
           suppressErrorRendering: true,
           themeVariables: {
             background: "#FFFFFF",
@@ -78,8 +149,13 @@ export function MermaidDiagram({
         }
 
         if (isMounted && renderedSvg) {
-          setSvg(renderedSvg);
-          setError("");
+          const safeSvg = sanitizeMermaidSvg(renderedSvg);
+          if (safeSvg) {
+            setSvg(safeSvg);
+            setError("");
+          } else {
+            setError("Diagram output was blocked by security sanitization.");
+          }
         }
       } catch {
         if (isMounted) {

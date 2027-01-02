@@ -9,12 +9,13 @@ PUT  /api/v1/providers/preferences → Saves user's model preferences
 """
 
 import logging
-from typing import Optional, Dict, Any
+from typing import Optional
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel, Field
 
 from app.api.dependencies import require_auth, get_pg, AuthenticatedUser
+from app.core.rate_limit import enforce_rate_limit
 from app.db.pg_client import SupabasePGClient
 from app.services.llm_factory import PROVIDER_REGISTRY
 
@@ -44,17 +45,22 @@ async def list_providers():
 
 
 class FetchModelsRequest(BaseModel):
-    provider: str
-    api_key: Optional[str] = None
+    provider: str = Field(..., min_length=1, max_length=32)
+    api_key: Optional[str] = Field(default=None, max_length=512)
 
 
 @router.post("/models", summary="Fetch live models available for provider using API key")
-async def fetch_provider_models(req: FetchModelsRequest):
+async def fetch_provider_models(
+    req: FetchModelsRequest,
+    request: Request,
+    user: AuthenticatedUser = Depends(require_auth),
+):
     """
     Queries the provider's official REST API with the user's API key
     to fetch all live available chat models dynamically.
     Falls back to the static registry if key is omitted or request fails.
     """
+    enforce_rate_limit(request, "provider_models", max_requests=30, window_seconds=60, subject=user.id)
     provider = req.provider.lower()
     api_key = req.api_key
 
@@ -138,25 +144,31 @@ async def fetch_provider_models(req: FetchModelsRequest):
 
 
 class ValidateKeyRequest(BaseModel):
-    provider: str
-    api_key: str
+    provider: str = Field(..., min_length=1, max_length=32)
+    api_key: str = Field(..., min_length=1, max_length=512)
 
 
 @router.post("/validate", summary="Validate an API key")
-async def validate_key(req: ValidateKeyRequest):
+async def validate_key(
+    req: ValidateKeyRequest,
+    request: Request,
+    user: AuthenticatedUser = Depends(require_auth),
+):
     """Quick validation: creates a throwaway LLM and sends a tiny test prompt."""
+    enforce_rate_limit(request, "provider_validate", max_requests=10, window_seconds=60, subject=user.id)
     from app.services.llm_factory import create_llm
     try:
         provider = req.provider.lower()
         if provider not in PROVIDER_REGISTRY:
-            return {"valid": False, "message": f"Unknown provider '{provider}'"}
-        
+            return {"valid": False, "message": "Unknown provider."}
+
         default_model = PROVIDER_REGISTRY[provider]["models"][0]["id"]
         llm = create_llm(provider, default_model, req.api_key, max_tokens=50)
-        response = await llm.ainvoke("Hi")
+        await llm.ainvoke("Hi")
         return {"valid": True, "message": "API key is valid"}
-    except Exception as e:
-        return {"valid": False, "message": str(e)}
+    except Exception as exc:
+        logger.warning("API key validation failed for provider %s: %s", req.provider, type(exc).__name__)
+        return {"valid": False, "message": "API key validation failed. Verify your key and provider."}
 
 
 @router.get("/preferences", summary="Get user's model preferences")

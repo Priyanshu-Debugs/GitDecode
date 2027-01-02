@@ -1,28 +1,42 @@
-FROM python:3.11-slim
+# Stage 1: Build Python dependencies (with compilers isolated to build stage)
+FROM python:3.11-slim AS builder
 
-# Prevent Python from writing .pyc files and enable unbuffered logging
-ENV PYTHONDONTWRITEBYTECODE=1
-ENV PYTHONUNBUFFERED=1
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
 
-# Install git (for repo cloning) and compilation tools (for building tree-sitter)
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    git \
     build-essential \
     gcc \
     g++ \
     && rm -rf /var/lib/apt/lists/*
 
+WORKDIR /build
+COPY requirements.txt .
+RUN pip wheel --no-cache-dir --wheel-dir /build/wheels -r requirements.txt
+
+# Stage 2: Hardened minimal runtime image (non-root user, no compilers)
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system --gid 10001 appuser \
+    && useradd --system --uid 10001 --gid appuser --home-dir /home/appuser --create-home appuser
+
 WORKDIR /app
 
-# Copy requirements first to leverage Docker layer caching
+COPY --from=builder /build/wheels /wheels
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --no-index --find-links=/wheels -r requirements.txt \
+    && rm -rf /wheels
 
-# Copy the rest of the application files
-COPY . .
+COPY --chown=appuser:appuser . .
 
-# Expose the port FastAPI runs on
+USER appuser
+
 EXPOSE 8000
 
-# Run the FastAPI server
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

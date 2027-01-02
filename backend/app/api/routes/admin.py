@@ -10,15 +10,17 @@ Authentication flow:
 4. All /admin/* endpoints require this JWT via the require_admin dependency
 """
 
+import hmac
 import logging
 from datetime import datetime, timezone, timedelta
+from typing import Literal, Optional
 
 import jwt
-from fastapi import APIRouter, Depends, HTTPException, status, Header
-from pydantic import BaseModel
-from typing import Optional
+from fastapi import APIRouter, Depends, HTTPException, Header, Request, Response, status
+from pydantic import BaseModel, Field
 
 from app.core.config import get_settings
+from app.core.rate_limit import enforce_rate_limit
 from app.api.dependencies import get_pg
 from app.db.pg_client import SupabasePGClient
 from app.services.email_service import send_pro_approval_email, send_pro_rejection_email
@@ -31,46 +33,57 @@ router = APIRouter(prefix="/admin", tags=["admin"])
 # ── Admin Auth ───────────────────────────────────────────────────────
 
 class AdminLoginRequest(BaseModel):
-    password: str
+    password: str = Field(..., min_length=1, max_length=256)
 
 class AdminActionRequest(BaseModel):
-    admin_notes: Optional[str] = None
+    admin_notes: Optional[str] = Field(default=None, max_length=1000)
 
 class ApproveProRequest(BaseModel):
-    admin_notes: Optional[str] = None
-    duration_days: Optional[int] = 365
+    admin_notes: Optional[str] = Field(default=None, max_length=1000)
+    duration_days: int = Field(default=365, ge=1, le=3650)
 
 class UpdateSubscriptionRequest(BaseModel):
-    plan: str = "pro"
-    duration_days: Optional[int] = None
-    expires_at: Optional[str] = None
+    plan: Literal["free", "pro"] = "pro"
+    duration_days: Optional[int] = Field(default=None, ge=1, le=3650)
+    expires_at: Optional[str] = Field(default=None, max_length=64)
 
 
 def create_admin_token() -> str:
     """Generate a short-lived admin JWT (24 hours)."""
     settings = get_settings()
+    now = datetime.now(timezone.utc)
     payload = {
         "role": "admin",
-        "iat": datetime.now(timezone.utc),
-        "exp": datetime.now(timezone.utc) + timedelta(hours=24),
+        "iat": now,
+        "exp": now + timedelta(hours=24),
     }
-    return jwt.encode(payload, settings.ADMIN_JWT_SECRET, algorithm="HS256")
+    return jwt.encode(payload, settings.ADMIN_JWT_SECRET.get_secret_value(), algorithm="HS256")
 
 
-def require_admin(authorization: str = Header(..., alias="Authorization")) -> dict:
-    """FastAPI dependency that validates the admin JWT from Authorization header."""
+def require_admin(
+    request: Request,
+    authorization: Optional[str] = Header(default=None, alias="Authorization"),
+) -> dict:
+    """Validate admin JWT from HttpOnly cookie (preferred) or Bearer header."""
     settings = get_settings()
-    
-    if not authorization.startswith("Bearer "):
+
+    token = request.cookies.get(settings.ADMIN_COOKIE_NAME)
+    if not token and authorization and authorization.startswith("Bearer "):
+        token = authorization[7:]
+
+    if not token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing or invalid Authorization header",
+            detail="Missing admin session.",
         )
-    
-    token = authorization[7:]  # Strip "Bearer " prefix
-    
+
     try:
-        payload = jwt.decode(token, settings.ADMIN_JWT_SECRET, algorithms=["HS256"])
+        payload = jwt.decode(
+            token,
+            settings.ADMIN_JWT_SECRET.get_secret_value(),
+            algorithms=["HS256"],
+            options={"verify_signature": True, "verify_exp": True, "require": ["exp", "role"]},
+        )
         if payload.get("role") != "admin":
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -94,19 +107,68 @@ def require_admin(authorization: str = Header(..., alias="Authorization")) -> di
 @router.post(
     "/login",
     summary="Admin login",
-    description="Validate admin password and return a short-lived admin JWT (24h).",
+    description="Validate admin password and issue an HttpOnly session cookie (24h).",
 )
-async def admin_login(body: AdminLoginRequest) -> dict:
+async def admin_login(
+    body: AdminLoginRequest,
+    request: Request,
+    response: Response,
+) -> dict:
     settings = get_settings()
-    
-    if body.password != settings.ADMIN_PASSWORD:
+    enforce_rate_limit(
+        request,
+        scope="admin_login",
+        max_requests=5,
+        window_seconds=900,
+        trust_forwarded=settings.TRUST_PROXY_HEADERS,
+    )
+
+    if not hmac.compare_digest(
+        body.password.encode("utf-8"),
+        settings.ADMIN_PASSWORD.get_secret_value().encode("utf-8"),
+    ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid admin password.",
         )
-    
+
     token = create_admin_token()
-    return {"token": token, "expires_in": 86400}  # 24 hours in seconds
+    is_https = request.url.scheme == "https" or not settings.DEBUG
+    response.set_cookie(
+        key=settings.ADMIN_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        secure=is_https,
+        samesite="none" if is_https else "lax",
+        max_age=86400,
+        path="/",
+    )
+    return {"authenticated": True, "expires_in": 86400}
+
+
+@router.get(
+    "/session",
+    summary="Check active admin session",
+)
+async def admin_session(admin: dict = Depends(require_admin)) -> dict:
+    return {"authenticated": True, "role": admin.get("role")}
+
+
+@router.post(
+    "/logout",
+    summary="Admin logout",
+)
+async def admin_logout(request: Request, response: Response) -> dict:
+    settings = get_settings()
+    is_https = request.url.scheme == "https" or not settings.DEBUG
+    response.delete_cookie(
+        key=settings.ADMIN_COOKIE_NAME,
+        path="/",
+        httponly=True,
+        secure=is_https,
+        samesite="none" if is_https else "lax",
+    )
+    return {"authenticated": False}
 
 
 @router.get(
@@ -210,7 +272,7 @@ async def approve_pro_request(
             email_warning = "Email notification could not be sent (SMTP error or credentials not configured)."
     except Exception as e:
         logger.error("Failed to send approval email: %s", str(e))
-        email_warning = f"Failed to send email: {str(e)}"
+        email_warning = "Email notification failed due to a server SMTP error."
         
     return {
         "status": "approved",
@@ -269,7 +331,7 @@ async def reject_pro_request(
             email_warning = "Email notification could not be sent (SMTP error or credentials not configured)."
     except Exception as e:
         logger.error("Failed to send rejection email: %s", str(e))
-        email_warning = f"Failed to send email: {str(e)}"
+        email_warning = "Email notification failed due to a server SMTP error."
         
     return {
         "status": "rejected",

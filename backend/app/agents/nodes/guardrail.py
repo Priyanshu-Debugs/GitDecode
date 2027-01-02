@@ -25,10 +25,11 @@ async def guardrail_node(state: AgentState) -> Dict[str, Any]:
     try:
         response = await llm.ainvoke(messages, config={"tags": ["final_answer"]})
     except Exception as e:
-        import traceback
-        error_msg = f"ERROR IN GUARDRAIL API: {str(e)}\n\nTraceback:\n{traceback.format_exc()}"
+        logger.exception("Error in Guardrail Agent LLM invocation: %s", e)
         from langchain_core.messages import AIMessage
-        response = AIMessage(content=error_msg)
+        response = AIMessage(
+            content="I ran into an issue while answering that request. Please try again in a moment."
+        )
 
     if hasattr(response, "additional_kwargs"):
         response.additional_kwargs["trace_steps"] = [

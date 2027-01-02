@@ -1,7 +1,7 @@
 """
 GitDecode — Analytics & Visitor Telemetry API Router
 =====================================================
-Public non-blocking pageview beaconing and password-protected admin analytics data.
+Public rate-limited pageview beaconing and admin-only analytics data.
 """
 
 import hashlib
@@ -10,10 +10,12 @@ from datetime import date
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Request, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.api.dependencies import get_pg
 from app.api.routes.admin import require_admin
+from app.core.config import get_settings
+from app.core.rate_limit import enforce_rate_limit, get_client_ip
 from app.db.pg_client import SupabasePGClient
 
 logger = logging.getLogger(__name__)
@@ -22,38 +24,47 @@ router = APIRouter(tags=["analytics"])
 
 
 class PageViewRequest(BaseModel):
-    """Schema for pageview ping."""
-    path: str
-    referrer: Optional[str] = None
+    """Bounded schema for pageview ping."""
+    path: str = Field(..., min_length=1, max_length=256)
+    referrer: Optional[str] = Field(default=None, max_length=512)
 
 
 @router.post(
     "/analytics/pageview",
     status_code=status.HTTP_200_OK,
     summary="Record pageview ping",
-    description="Lightweight non-blocking endpoint to record an anonymous page visit.",
+    description="Lightweight rate-limited endpoint to record an anonymous page visit.",
 )
 async def record_page_view(
     body: PageViewRequest,
     request: Request,
     pg: SupabasePGClient = Depends(get_pg),
 ) -> dict[str, str]:
-    """Extract client IP, compute daily anonymized visitor hash, and log pageview."""
-    client_ip = request.client.host if request.client else "unknown"
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        client_ip = forwarded.split(",")[0].strip()
+    """Extract client IP safely, compute daily anonymized visitor hash, and log pageview."""
+    settings = get_settings()
+    enforce_rate_limit(
+        request,
+        scope="analytics_pageview",
+        max_requests=60,
+        window_seconds=60,
+        trust_forwarded=settings.TRUST_PROXY_HEADERS,
+    )
 
-    # Anonymous SHA-256 hash using daily rotating salt (no raw IP stored)
+    client_ip = get_client_ip(request, trust_forwarded=settings.TRUST_PROXY_HEADERS)
     raw_str = f"{client_ip}-{date.today().isoformat()}"
     visitor_hash = hashlib.sha256(raw_str.encode("utf-8")).hexdigest()[:16]
 
-    clean_path = body.path.split("?")[0].split("#")[0] or "/"
+    clean_path = body.path.split("?")[0].split("#")[0].strip() or "/"
+    if not clean_path.startswith("/"):
+        clean_path = "/" + clean_path
+    clean_path = clean_path[:256]
+
+    clean_referrer = body.referrer.strip()[:512] if body.referrer else None
 
     await pg.record_page_view(
         path=clean_path,
         visitor_hash=visitor_hash,
-        referrer=body.referrer,
+        referrer=clean_referrer,
     )
 
     return {"status": "ok"}
@@ -69,5 +80,4 @@ async def get_admin_analytics(
     pg: SupabasePGClient = Depends(get_pg),
 ) -> dict:
     """Fetch complete telemetry dictionary."""
-    data = await pg.get_admin_analytics_data()
-    return data
+    return await pg.get_admin_analytics_data()

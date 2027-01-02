@@ -5,6 +5,7 @@ SMTP-based email sending for Pro upgrade notifications.
 Uses Gmail SMTP with TLS (App Password authentication).
 """
 
+import html
 import logging
 import smtplib
 from email.mime.text import MIMEText
@@ -15,8 +16,15 @@ from app.core.config import get_settings
 logger = logging.getLogger(__name__)
 
 
+def _safe_header(value: str) -> str:
+    """Strip CR/LF characters to prevent email header injection."""
+    return str(value or "").replace("\r", " ").replace("\n", " ").strip()
+
+
 def _get_approval_html(first_name: str, github_username: str) -> str:
     """Generate the HTML body for a Pro approval email."""
+    safe_first = html.escape(str(first_name or "there"))
+    safe_user = html.escape(str(github_username or "user"))
     return f"""
     <!DOCTYPE html>
     <html>
@@ -44,12 +52,12 @@ def _get_approval_html(first_name: str, github_username: str) -> str:
             <!-- Body -->
             <div style="color:#d8d3c5;font-size:14px;line-height:1.7;">
                 <p style="margin:0 0 16px 0;">
-                    <span style="color:#8b8270;">// </span>Hey {first_name},
+                    <span style="color:#8b8270;">// </span>Hey {safe_first},
                 </p>
                 <p style="margin:0 0 16px 0;">
                     Your <span style="color:#83c167;font-weight:bold;">GitDecode Developer (Pro)</span> subscription 
                     has been activated for your GitHub account 
-                    <span style="color:#d8a657;">@{github_username}</span>.
+                    <span style="color:#d8a657;">@{safe_user}</span>.
                 </p>
                 <p style="margin:0 0 8px 0;color:#8b8270;">
                     // Your Pro features are now unlocked:
@@ -102,6 +110,8 @@ def _get_approval_html(first_name: str, github_username: str) -> str:
 
 def _get_rejection_html(first_name: str, github_username: str) -> str:
     """Generate the HTML body for a Pro rejection email."""
+    safe_first = html.escape(str(first_name or "there"))
+    safe_user = html.escape(str(github_username or "user"))
     return f"""
     <!DOCTYPE html>
     <html>
@@ -129,11 +139,11 @@ def _get_rejection_html(first_name: str, github_username: str) -> str:
             <!-- Body -->
             <div style="color:#d8d3c5;font-size:14px;line-height:1.7;">
                 <p style="margin:0 0 16px 0;">
-                    <span style="color:#8b8270;">// </span>Hey {first_name},
+                    <span style="color:#8b8270;">// </span>Hey {safe_first},
                 </p>
                 <p style="margin:0 0 16px 0;">
                     We've reviewed your Pro upgrade request for GitHub account 
-                    <span style="color:#d8a657;">@{github_username}</span>, and unfortunately 
+                    <span style="color:#d8a657;">@{safe_user}</span>, and unfortunately 
                     we're unable to approve it at this time.
                 </p>
                 <p style="margin:0 0 16px 0;">
@@ -182,13 +192,14 @@ import asyncio
 def _send_email_sync(msg: MIMEMultipart) -> bool:
     """Synchronous helper to connect, login, and send email with a timeout."""
     settings = get_settings()
-    if not settings.ADMIN_EMAIL_ADDRESS or not settings.ADMIN_EMAIL_PASSWORD:
+    smtp_password = settings.ADMIN_EMAIL_PASSWORD.get_secret_value()
+    if not settings.ADMIN_EMAIL_ADDRESS or not smtp_password:
         logger.warning("Email credentials not configured. Skipping email.")
         return False
     try:
         with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=10) as server:
             server.starttls()
-            server.login(settings.ADMIN_EMAIL_ADDRESS, settings.ADMIN_EMAIL_PASSWORD)
+            server.login(settings.ADMIN_EMAIL_ADDRESS, smtp_password)
             server.send_message(msg)
         return True
     except Exception as e:
@@ -204,14 +215,14 @@ async def send_pro_approval_email(
     """Send a styled HTML email notifying the user their Pro upgrade was approved."""
     settings = get_settings()
     
-    if not settings.ADMIN_EMAIL_ADDRESS or not settings.ADMIN_EMAIL_PASSWORD:
+    if not settings.ADMIN_EMAIL_ADDRESS or not settings.ADMIN_EMAIL_PASSWORD.get_secret_value():
         logger.warning("Email credentials not configured. Skipping approval email.")
         return False
     
     msg = MIMEMultipart("alternative")
     msg["Subject"] = "🚀 GitDecode Pro — Your Upgrade Has Been Approved!"
     msg["From"] = f"GitDecode <{settings.ADMIN_EMAIL_ADDRESS}>"
-    msg["To"] = to_email
+    msg["To"] = _safe_header(to_email)
     
     plain_text = (
         f"Hey {first_name},\n\n"
@@ -240,14 +251,14 @@ async def send_pro_rejection_email(
     """Send a styled HTML email notifying the user their Pro request was rejected."""
     settings = get_settings()
     
-    if not settings.ADMIN_EMAIL_ADDRESS or not settings.ADMIN_EMAIL_PASSWORD:
+    if not settings.ADMIN_EMAIL_ADDRESS or not settings.ADMIN_EMAIL_PASSWORD.get_secret_value():
         logger.warning("Email credentials not configured. Skipping rejection email.")
         return False
     
     msg = MIMEMultipart("alternative")
     msg["Subject"] = "GitDecode — Pro Request Update"
     msg["From"] = f"GitDecode <{settings.ADMIN_EMAIL_ADDRESS}>"
-    msg["To"] = to_email
+    msg["To"] = _safe_header(to_email)
     
     plain_text = (
         f"Hey {first_name},\n\n"
@@ -342,16 +353,18 @@ async def send_feedback_email(
     settings = get_settings()
     recipient_email = "gitdecode.support@gmail.com"
     
-    if not settings.ADMIN_EMAIL_ADDRESS or not settings.ADMIN_EMAIL_PASSWORD:
+    if not settings.ADMIN_EMAIL_ADDRESS or not settings.ADMIN_EMAIL_PASSWORD.get_secret_value():
         logger.warning("SMTP email credentials not configured. Skipping feedback email delivery.")
         return False
     
     try:
+        safe_sender_name = _safe_header(sender_name)
+        safe_sender_email = _safe_header(sender_email)
         msg = MIMEMultipart("alternative")
-        msg["Subject"] = f"📥 GitDecode Feedback from {sender_name}"
+        msg["Subject"] = f"📥 GitDecode Feedback from {safe_sender_name}"
         msg["From"] = f"GitDecode Feedback <{settings.ADMIN_EMAIL_ADDRESS}>"
         msg["To"] = recipient_email
-        msg["Reply-To"] = sender_email
+        msg["Reply-To"] = safe_sender_email
         
         plain_text = (
             f"New User Feedback Received\n"
@@ -475,16 +488,19 @@ async def send_pro_request_notification_email(req_data: dict) -> bool:
     gh_user = req_data.get("github_username", "Developer")
     first_name = req_data.get("first_name", "")
     
-    if not settings.ADMIN_EMAIL_ADDRESS or not settings.ADMIN_EMAIL_PASSWORD:
+    if not settings.ADMIN_EMAIL_ADDRESS or not settings.ADMIN_EMAIL_PASSWORD.get_secret_value():
         logger.warning("SMTP credentials not configured. Skipping Pro request admin email notification.")
         return False
     
     try:
+        safe_gh_user = _safe_header(gh_user)
+        safe_first_name = _safe_header(first_name)
+        safe_reply = _safe_header(req_data.get("email") or settings.ADMIN_EMAIL_ADDRESS)
         msg = MIMEMultipart("alternative")
-        msg["Subject"] = f"⚡ New Pro Plan Request from @{gh_user} ({first_name})"
+        msg["Subject"] = f"⚡ New Pro Plan Request from @{safe_gh_user} ({safe_first_name})"
         msg["From"] = f"GitDecode Pro Requests <{settings.ADMIN_EMAIL_ADDRESS}>"
         msg["To"] = recipient_email
-        msg["Reply-To"] = req_data.get("email") or settings.ADMIN_EMAIL_ADDRESS
+        msg["Reply-To"] = safe_reply
         
         plain_text = (
             f"New Pro Upgrade Request Submitted\n"

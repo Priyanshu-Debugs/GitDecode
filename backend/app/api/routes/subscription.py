@@ -1,12 +1,15 @@
 """
 GitDecode — Subscription API Router
 ===================================
-Endpoints to check current subscription details and upgrade plans.
+Endpoints to check current subscription details.
+Self-service Pro upgrades are strictly disabled; Pro access must be granted
+via verified admin approval or payment processing.
 """
+
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
-from typing import Optional
 
 from app.api.dependencies import require_auth, get_pg, AuthenticatedUser
 from app.db.pg_client import SupabasePGClient
@@ -16,7 +19,7 @@ router = APIRouter(prefix="/subscription", tags=["subscription"])
 
 
 class UpgradeRequest(BaseModel):
-    plan: str = "pro"
+    plan: Literal["free", "pro"]
 
 
 @router.get(
@@ -30,9 +33,9 @@ async def get_subscription(
 ) -> dict:
     plan = await get_user_plan(pg, user.id)
     limits = get_plan_limits(plan)
-    
+
     sub_row = await pg.get_user_subscription(user.id)
-    
+
     return {
         "plan": plan,
         "is_pro": plan == "pro",
@@ -44,29 +47,27 @@ async def get_subscription(
 
 @router.post(
     "/upgrade",
-    summary="Upgrade user subscription",
-    description="Upgrade the current user's subscription (Temporary automatic bypass for development testing).",
+    summary="Change user subscription plan",
+    description="Allows self-downgrade to 'free'. Self-service upgrades to 'pro' are disabled.",
 )
 async def upgrade_subscription(
     request: UpgradeRequest,
     user: AuthenticatedUser = Depends(require_auth),
     pg: SupabasePGClient = Depends(get_pg),
 ) -> dict:
-    if request.plan not in ("free", "pro"):
+    if request.plan == "pro":
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid plan name. Supported plans: 'free', 'pro'.",
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Self-service Pro upgrades are disabled. Please submit a Pro upgrade request.",
         )
-        
-    await pg.upsert_user_subscription(user_id=user.id, plan=request.plan)
-    
-    plan = request.plan
-    limits = get_plan_limits(plan)
-    
+
+    await pg.upsert_user_subscription(user_id=user.id, plan="free", expires_at=None)
+    limits = get_plan_limits("free")
+
     return {
         "status": "success",
-        "message": f"Successfully updated subscription to {plan}.",
-        "plan": plan,
-        "is_pro": plan == "pro",
+        "message": "Subscription updated to free.",
+        "plan": "free",
+        "is_pro": False,
         "limits": limits,
     }

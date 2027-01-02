@@ -18,6 +18,8 @@ import {
 } from "lucide-react";
 import {
   adminLogin,
+  adminLogout,
+  adminCheckSession,
   adminListProRequests,
   adminGetProRequestStats,
   adminApproveProRequest,
@@ -101,9 +103,13 @@ export default function AdminPage() {
   const [durationDays, setDurationDays] = useState(365);
 
   useEffect(() => {
-    if (localStorage.getItem("gitdecode_admin_token")) {
-      setIsAuthenticated(true);
-    }
+    let active = true;
+    adminCheckSession().then((ok) => {
+      if (active && ok) setIsAuthenticated(true);
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const fetchAll = useCallback(async () => {
@@ -125,9 +131,9 @@ export default function AdminPage() {
       if (
         err?.message?.includes("401") ||
         err?.message?.includes("expired") ||
-        err?.message?.includes("token")
+        err?.message?.includes("token") ||
+        err?.message?.includes("session")
       ) {
-        localStorage.removeItem("gitdecode_admin_token");
         setIsAuthenticated(false);
       } else {
         toast({
@@ -150,8 +156,7 @@ export default function AdminPage() {
     setLoginError("");
     setLoginLoading(true);
     try {
-      const res = await adminLogin(password);
-      localStorage.setItem("gitdecode_admin_token", res.token);
+      await adminLogin(password);
       setIsAuthenticated(true);
       setPassword("");
     } catch (err: any) {
@@ -161,8 +166,8 @@ export default function AdminPage() {
     }
   };
 
-  const handleLogout = () => {
-    localStorage.removeItem("gitdecode_admin_token");
+  const handleLogout = async () => {
+    await adminLogout();
     setIsAuthenticated(false);
   };
 

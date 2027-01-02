@@ -567,7 +567,7 @@ async def delete_message(
     user: AuthenticatedUser = Depends(require_auth),
     pg: SupabasePGClient = Depends(get_pg),
 ) -> None:
-    await pg.delete_chat_message(str(message_id))
+    await pg.delete_chat_message(str(message_id), user.id)
 
 
 @router.get(

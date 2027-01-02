@@ -8,14 +8,16 @@ for multi-agent codebase analysis reports via LangGraph & SSE.
 import asyncio
 import json
 import logging
+import re
 from typing import Any, AsyncGenerator, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, status, Response
 from fastapi.responses import StreamingResponse
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from app.api.dependencies import get_pg, require_auth, AuthenticatedUser
+from app.core.rate_limit import enforce_rate_limit
 from app.db.pg_client import SupabasePGClient
 from app.schemas.responses import CodebaseReportResponse, ErrorResponse
 from app.agents.report_graph import report_graph
@@ -28,9 +30,9 @@ router = APIRouter(prefix="/repos/{repo_id}/report", tags=["reports"])
 
 
 class PDFExportRequest(BaseModel):
-    markdown: str
-    repo_name: str = "Repository"
-    created_at: Optional[str] = None
+    markdown: str = Field(..., min_length=1, max_length=500_000)
+    repo_name: str = Field(default="Repository", min_length=1, max_length=120)
+    created_at: Optional[str] = Field(default=None, max_length=64)
 
 
 def sse_event(event_type: str, content: Any) -> str:
@@ -56,17 +58,7 @@ async def generate_report(
     repo_str = str(repo_id)
     settings = get_settings()
 
-    # 1. Rate Limit Enforcement
-    plan = await get_user_plan(pg, user.id)
-    if plan != "pro":
-        allowed = await pg.check_report_rate_limit(user.id, repo_str)
-        if not allowed:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Report generation limit reached (2 reports per repository per month). Upgrade to Pro for unlimited reports.",
-            )
-
-    # 2. Verify repository exists and is completed
+    # 1. Verify repository exists and is completed BEFORE consuming quota
     repo_row = await pg.get_repo(repo_str, user.id)
     if not repo_row:
         raise HTTPException(
@@ -78,6 +70,16 @@ async def generate_report(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Repository indexing is still processing or failed. Please wait until indexing completes.",
         )
+
+    # 2. Check and reserve quota upfront to prevent concurrent TOCTOU bypass
+    plan = await get_user_plan(pg, user.id)
+    if plan != "pro":
+        allowed = await pg.check_and_reserve_report_quota(user.id, repo_str, limit=settings.FREE_MONTHLY_REPORT_LIMIT)
+        if not allowed:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Report generation limit reached (2 reports per repository per month). Upgrade to Pro for unlimited reports.",
+            )
 
     async def event_generator() -> AsyncGenerator[str, None]:
         try:
@@ -144,9 +146,6 @@ async def generate_report(
                 logger.info("Saving generated report for repo_id %s to Supabase", repo_str)
                 await pg.save_report(repo_str, user.id, final_report_md, plan_data)
 
-                # Record rate limit increment
-                await pg.increment_report_rate_limit(user.id, repo_str)
-
                 yield sse_event("report", final_report_md)
                 yield sse_event("stage", "Codebase Report complete!")
             else:
@@ -156,7 +155,7 @@ async def generate_report(
 
         except Exception as e:
             logger.exception("Error during report generation: %s", str(e))
-            yield sse_event("error", f"Report generation failed: {str(e)}")
+            yield sse_event("error", "Report generation failed. Please try again.")
             yield sse_event("done", "")
 
     return StreamingResponse(
@@ -234,22 +233,49 @@ async def get_report_rate_limit_status(
 async def export_pdf(
     repo_id: UUID,
     payload: PDFExportRequest,
+    request: Request,
+    user: AuthenticatedUser = Depends(require_auth),
+    pg: SupabasePGClient = Depends(get_pg),
 ) -> Response:
-    """Generate and stream a clean A4 PDF from Markdown content."""
+    """Generate and stream a sanitized A4 PDF from Markdown content."""
+    enforce_rate_limit(request, "pdf_export", max_requests=10, window_seconds=60, subject=user.id)
+
+    repo_row = await pg.get_repo(str(repo_id), user.id)
+    if not repo_row:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Repository not found.",
+        )
+
+    safe_filename = re.sub(r"[^A-Za-z0-9._-]", "_", payload.repo_name).strip("._-")[:80] or "repository"
+    is_local = str(repo_row.get("github_url") or "").startswith("local://")
+
     try:
         from app.services.pdf_generator import generate_pdf_from_markdown
-        pdf_bytes = generate_pdf_from_markdown(payload.markdown, payload.repo_name, payload.created_at)
+        pdf_bytes = await asyncio.to_thread(
+            generate_pdf_from_markdown,
+            payload.markdown,
+            safe_filename,
+            payload.created_at,
+            not is_local,
+        )
         return Response(
             content=pdf_bytes,
             media_type="application/pdf",
             headers={
-                "Content-Disposition": f'attachment; filename="{payload.repo_name}_codebase_report.pdf"'
-            }
+                "Content-Disposition": f'attachment; filename="{safe_filename}_codebase_report.pdf"',
+                "X-Content-Type-Options": "nosniff",
+            },
         )
-    except Exception as e:
-        logger.exception("PDF generation failed: %s", str(e))
+    except ValueError as ve:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(ve),
+        )
+    except Exception:
+        logger.exception("PDF generation failed for repo %s", repo_id)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to generate PDF: {str(e)}"
+            detail="Failed to generate PDF report.",
         )
 

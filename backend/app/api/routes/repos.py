@@ -14,11 +14,13 @@ Endpoints:
 """
 
 import logging
+import re
 from datetime import datetime, timezone
 from uuid import UUID
 
 import inngest
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status, UploadFile, File, Form
+from pydantic import BaseModel, ConfigDict
 
 from app.api.dependencies import require_auth, get_pg, AuthenticatedUser
 from app.db.pg_client import SupabasePGClient
@@ -53,6 +55,15 @@ router = APIRouter(
 
 # Inngest client — shared instance for dispatching background events.
 inngest_client = inngest.Inngest(app_id="gitdecode")
+
+
+class RepoResyncRequest(BaseModel):
+    """Typed payload for manual incremental resync."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    force: bool = False
+    github_token: str | None = None
 
 
 def flatten_nodes(nodes_list: list[dict]) -> list[dict]:
@@ -189,10 +200,8 @@ async def sync_repo(
         )
     except HTTPException:
         raise
-    except Exception as e:
-        import traceback
-        with open("sync_error.log", "a") as f:
-            f.write(traceback.format_exc() + "\n")
+    except Exception:
+        logger.exception("Failed to queue repository sync for %s", request.repo_url)
         raise HTTPException(status_code=500, detail="Internal Server Error")
 
 
@@ -211,7 +220,7 @@ async def sync_repo(
 )
 async def resync_repo_by_id(
     repo_id: UUID,
-    payload: dict | None = Body(default=None),
+    payload: RepoResyncRequest | None = Body(default=None),
     user: AuthenticatedUser = Depends(require_auth),
     pg: SupabasePGClient = Depends(get_pg),
 ) -> RepoSyncResponse:
@@ -234,7 +243,7 @@ async def resync_repo_by_id(
             detail=f"Repository is already being synced (status: {repo_row.get('status')}).",
         )
 
-    body = payload or {}
+    req_body = payload or RepoResyncRequest()
     updated = await pg.update_repo_status(
         repo_id=str_id,
         user_id=user.id,
@@ -249,10 +258,10 @@ async def resync_repo_by_id(
         "repo_url": github_url,
         "branch": repo_row.get("branch") or "main",
         "trigger": "manual",
-        "force": bool(body.get("force", False)),
+        "force": req_body.force,
     }
-    if body.get("github_token"):
-        event_data["github_token"] = body["github_token"]
+    if req_body.github_token:
+        event_data["github_token"] = req_body.github_token
 
     await inngest_client.send(
         inngest.Event(name="repo/sync.requested", data=event_data)
@@ -302,27 +311,54 @@ async def upload_local_repo(
                 detail=f"Your plan ({plan}) is limited to {limits['repo_limit']} repositories. Upgrade to Pro for unlimited repos."
             )
 
-        # Save file temporarily
-        import tempfile
+        # Sanitize folder name and enforce strict streaming upload byte limit
         import os
-        import shutil
+        import tempfile
+        import zipfile
         from uuid import uuid4
-        
+
+        safe_folder = re.sub(r"[^A-Za-z0-9._-]", "-", folder_name.strip()).strip(".-")[:64] or "local-folder"
         temp_dir = tempfile.gettempdir()
         file_uuid = uuid4().hex
         zip_path = os.path.join(temp_dir, f"local_upload_{file_uuid}.zip")
-        
-        with open(zip_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
-            
+        max_bytes = settings.MAX_UPLOAD_ZIP_BYTES
+        bytes_written = 0
+
+        try:
+            with open(zip_path, "wb") as buffer:
+                while True:
+                    chunk = await file.read(1_048_576)
+                    if not chunk:
+                        break
+                    bytes_written += len(chunk)
+                    if bytes_written > max_bytes:
+                        raise HTTPException(
+                            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                            detail=f"Uploaded archive exceeds the {max_bytes // (1024 * 1024)} MB limit.",
+                        )
+                    buffer.write(chunk)
+
+            if bytes_written == 0 or not zipfile.is_zipfile(zip_path):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Uploaded file is not a valid ZIP archive.",
+                )
+        except Exception:
+            if os.path.exists(zip_path):
+                try:
+                    os.remove(zip_path)
+                except OSError:
+                    pass
+            raise
+
         # Create repo record
-        local_url = f"local://{folder_name}-{file_uuid[:8]}"
+        local_url = f"local://{safe_folder}-{file_uuid[:8]}"
         repo_row = await pg.insert_repo(
             user_id=user.id,
             github_url=local_url,
             branch="main",
         )
-        
+
         # Dispatch event
         await inngest_client.send(
             inngest.Event(
@@ -335,19 +371,17 @@ async def upload_local_repo(
                 },
             )
         )
-        
+
         return RepoSyncResponse(
             repo_id=repo_row["id"],
             status="queued",
-            message=f"Local folder {folder_name} has been queued for ingestion.",
+            message=f"Local folder {safe_folder} has been queued for ingestion.",
             queued_at=repo_row.get("created_at", datetime.now(timezone.utc)),
         )
     except HTTPException:
         raise
-    except Exception as e:
-        import traceback
-        with open("sync_error.log", "a") as f:
-            f.write(traceback.format_exc() + "\n")
+    except Exception:
+        logger.exception("Failed to upload local repository archive")
         raise HTTPException(status_code=500, detail="Internal Server Error")
 
 
@@ -440,8 +474,13 @@ async def get_repo_by_name(
     delegates to ``get_repo_by_url``. Only returns repos owned by the
     authenticated user (user-scoped).
     """
-    # Normalise: strip trailing slashes and .git suffix to be safe
+    # Validate path segments strictly
     clean_repo_name = repo_name.rstrip("/").removesuffix(".git")
+    if not re.match(r"^[\w.\-]+$", username) or not re.match(r"^[\w.\-]+$", clean_repo_name):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid repository owner or name format.",
+        )
     github_url = f"https://github.com/{username}/{clean_repo_name}"
 
     repo_row = await pg.get_repo_by_url(

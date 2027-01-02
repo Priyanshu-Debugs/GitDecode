@@ -235,9 +235,14 @@ class SupabasePGClient:
         logger.info("Deleted repo %s for user %s", repo_id, user_id)
 
     async def get_repos_by_url(self, github_url: str) -> list[dict[str, Any]]:
-        """Fetch all repositories matching a GitHub URL across users (for push webhooks)."""
+        """Fetch repositories matching a GitHub URL across users (for push webhooks)."""
         clean_target = github_url.rstrip("/").removesuffix(".git").lower()
-        response = self._client.table("repos").select("*").execute()
+        response = (
+            self._client.table("repos")
+            .select("id, user_id, github_url, branch, status, last_synced_commit")
+            .ilike("github_url", f"{clean_target}%")
+            .execute()
+        )
         rows = response.data or []
         return [
             r for r in rows
@@ -290,100 +295,7 @@ class SupabasePGClient:
         )
         return response.count if response.count is not None else 0
 
-    # ══════════════════════════════════════════════════════════════════════
-    #  Rate Limiting
-    # ══════════════════════════════════════════════════════════════════════
-
-    async def check_and_increment_rate_limit(self, user_id: str, repo_id: str, daily_limit: int, monthly_limit: int) -> bool:
-        from datetime import datetime, date
-        
-        # 1. Query current limits
-        response = (
-            self._client.table("repo_rate_limits")
-            .select("*")
-            .eq("user_id", user_id)
-            .eq("repo_id", repo_id)
-            .maybe_single()
-            .execute()
-        )
-        
-        today_date = date.today().isoformat()
-        first_of_month = date.today().replace(day=1).isoformat()
-        
-        if not response.data:
-            # Insert first record
-            self._client.table("repo_rate_limits").insert({
-                "user_id": user_id,
-                "repo_id": repo_id,
-                "daily_count": 1,
-                "monthly_count": 1,
-                "last_message_date": today_date,
-                "last_message_month": first_of_month
-            }).execute()
-            return True
-
-        row = response.data
-        daily_count = row["daily_count"]
-        monthly_count = row["monthly_count"]
-        last_date = row["last_message_date"]
-        last_month = row["last_message_month"]
-
-        # Reset counters if calendar day/month has changed
-        if last_date < today_date:
-            daily_count = 0
-            
-        if last_month < first_of_month:
-            monthly_count = 0
-
-        # Check limits
-        if daily_count >= daily_limit or monthly_count >= monthly_limit:
-            return False
-
-        # Increment and update
-        self._client.table("repo_rate_limits").update({
-            "daily_count": daily_count + 1,
-            "monthly_count": monthly_count + 1,
-            "last_message_date": today_date,
-            "last_message_month": first_of_month
-        }).eq("user_id", user_id).eq("repo_id", repo_id).execute()
-        
-        return True
-
-    async def get_rate_limit_status(self, user_id: str, repo_id: str, daily_limit: int, monthly_limit: int) -> dict[str, Any]:
-        from datetime import datetime, date
-        response = (
-            self._client.table("repo_rate_limits")
-            .select("*")
-            .eq("user_id", user_id)
-            .eq("repo_id", repo_id)
-            .maybe_single()
-            .execute()
-        )
-        
-        if not response.data:
-            return {
-                "remaining_daily": daily_limit,
-                "remaining_monthly": monthly_limit,
-                "is_developer": False
-            }
-            
-        row = response.data
-        today_date = date.today().isoformat()
-        first_of_month = date.today().replace(day=1).isoformat()
-        
-        daily_count = row["daily_count"]
-        monthly_count = row["monthly_count"]
-        
-        if row["last_message_date"] < today_date:
-            daily_count = 0
-        if row["last_message_month"] < first_of_month:
-            monthly_count = 0
-            
-        return {
-            "remaining_daily": max(0, daily_limit - daily_count),
-            "remaining_monthly": max(0, monthly_limit - monthly_count),
-            "is_developer": False
-        }
+    # (Canonical rate limiting methods live in the Rate Limiting section below.)
 
     # ══════════════════════════════════════════════════════════════════════
     #  Repo Files & Code Graph (Vectorless RAG)
@@ -641,10 +553,6 @@ class SupabasePGClient:
         response = self._client.table("chat_messages").insert(payload).execute()
         return response.data[0]
 
-    async def delete_chat_message(self, message_id: str) -> None:
-        """Delete a chat message."""
-        self._client.table("chat_messages").delete().eq("id", message_id).execute()
-
     async def get_chat_history(
         self,
         session_id: str,
@@ -672,9 +580,15 @@ class SupabasePGClient:
         )
         return response.data
 
-    async def delete_chat_message(self, message_id: str) -> None:
-        """Deletes a chat message by its ID."""
-        self._client.table("chat_messages").delete().eq("id", message_id).execute()
+    async def delete_chat_message(self, message_id: str, user_id: str) -> None:
+        """Delete a chat message strictly scoped to the owning user."""
+        (
+            self._client.table("chat_messages")
+            .delete()
+            .eq("id", message_id)
+            .eq("user_id", user_id)
+            .execute()
+        )
 
     async def delete_chat_session(self, session_id: str, user_id: str) -> None:
         """Deletes all chat messages for a specific session."""
@@ -903,46 +817,63 @@ class SupabasePGClient:
     async def check_and_increment_rate_limit(
         self, user_id: str, repo_id: str, daily_limit: int, monthly_limit: int
     ) -> bool:
+        """Optimistic compare-and-swap rate limit increment preventing concurrent bypass."""
         from datetime import date
-        today = date.today()
-        today_str = today.isoformat()
-        month_str = today.strftime("%Y-%m-01")
-        
-        response = self._client.table("repo_rate_limits").select("*").eq("user_id", user_id).eq("repo_id", repo_id).execute()
-        
-        if not response.data:
-            self._client.table("repo_rate_limits").insert({
-                "user_id": user_id,
-                "repo_id": repo_id,
-                "daily_count": 1,
-                "monthly_count": 1,
-                "last_message_date": today_str,
-                "last_message_month": month_str
-            }).execute()
-            return True
-            
-        row = response.data[0]
-        row_id = row["id"]
-        
-        daily_count = row.get("daily_count", 0)
-        monthly_count = row.get("monthly_count", 0)
-        
-        if row.get("last_message_date") != today_str:
-            daily_count = 0
-        if row.get("last_message_month") != month_str:
-            monthly_count = 0
-            
-        if daily_count >= daily_limit or monthly_count >= monthly_limit:
-            return False
-            
-        self._client.table("repo_rate_limits").update({
-            "daily_count": daily_count + 1,
-            "monthly_count": monthly_count + 1,
-            "last_message_date": today_str,
-            "last_message_month": month_str
-        }).eq("id", row_id).execute()
-        
-        return True
+
+        today_str = date.today().isoformat()
+        month_str = date.today().strftime("%Y-%m-01")
+
+        for _ in range(3):
+            response = (
+                self._client.table("repo_rate_limits")
+                .select("*")
+                .eq("user_id", user_id)
+                .eq("repo_id", repo_id)
+                .execute()
+            )
+
+            if not response.data:
+                try:
+                    self._client.table("repo_rate_limits").insert({
+                        "user_id": user_id,
+                        "repo_id": repo_id,
+                        "daily_count": 1,
+                        "monthly_count": 1,
+                        "last_message_date": today_str,
+                        "last_message_month": month_str,
+                    }).execute()
+                    return True
+                except Exception:
+                    continue  # Concurrent insert; retry with CAS update
+
+            row = response.data[0]
+            row_id = row["id"]
+            raw_daily = row.get("daily_count", 0)
+            raw_monthly = row.get("monthly_count", 0)
+
+            daily_count = 0 if row.get("last_message_date") != today_str else raw_daily
+            monthly_count = 0 if row.get("last_message_month") != month_str else raw_monthly
+
+            if daily_count >= daily_limit or monthly_count >= monthly_limit:
+                return False
+
+            updated = (
+                self._client.table("repo_rate_limits")
+                .update({
+                    "daily_count": daily_count + 1,
+                    "monthly_count": monthly_count + 1,
+                    "last_message_date": today_str,
+                    "last_message_month": month_str,
+                })
+                .eq("id", row_id)
+                .eq("daily_count", raw_daily)
+                .eq("monthly_count", raw_monthly)
+                .execute()
+            )
+            if updated.data:
+                return True
+
+        return False
 
     # ══════════════════════════════════════════════════════════════════════
     #  Codebase Reports Storage & Rate Limiting
@@ -1027,8 +958,8 @@ class SupabasePGClient:
         except Exception as e:
             logger.warning("Failed to delete report from database: %s", str(e))
 
-    async def check_report_rate_limit(self, user_id: str, repo_id: str) -> bool:
-        """Check if user can generate a report for this repo (max 2 per month)."""
+    async def check_report_rate_limit(self, user_id: str, repo_id: str, limit: int = 2) -> bool:
+        """Check if user can generate a report for this repo (fails closed on DB errors)."""
         from datetime import date
         month_str = date.today().strftime("%Y-%m-01")
         try:
@@ -1044,10 +975,58 @@ class SupabasePGClient:
             row = response.data[0]
             if row.get("last_report_month") != month_str:
                 return True
-            return row.get("monthly_count", 0) < 2
+            return row.get("monthly_count", 0) < limit
         except Exception as e:
-            logger.warning("Rate limit check failed (table missing?): %s", str(e))
-            return True
+            logger.error("Report rate limit check failed (failing closed): %s", str(e))
+            return False
+
+    async def check_and_reserve_report_quota(self, user_id: str, repo_id: str, limit: int = 2) -> bool:
+        """Atomically (CAS) check and reserve one monthly report slot; fails closed."""
+        from datetime import date
+        month_str = date.today().strftime("%Y-%m-01")
+        try:
+            for _ in range(3):
+                response = (
+                    self._client.table("report_rate_limits")
+                    .select("*")
+                    .eq("user_id", user_id)
+                    .eq("repo_id", repo_id)
+                    .execute()
+                )
+                if not response.data:
+                    try:
+                        self._client.table("report_rate_limits").insert({
+                            "user_id": user_id,
+                            "repo_id": repo_id,
+                            "monthly_count": 1,
+                            "last_report_month": month_str,
+                        }).execute()
+                        return True
+                    except Exception:
+                        continue
+
+                row = response.data[0]
+                raw_count = row.get("monthly_count", 0)
+                count = 0 if row.get("last_report_month") != month_str else raw_count
+                if count >= limit:
+                    return False
+
+                updated = (
+                    self._client.table("report_rate_limits")
+                    .update({
+                        "monthly_count": count + 1,
+                        "last_report_month": month_str,
+                    })
+                    .eq("id", row["id"])
+                    .eq("monthly_count", raw_count)
+                    .execute()
+                )
+                if updated.data:
+                    return True
+            return False
+        except Exception as e:
+            logger.error("Report quota reservation failed (failing closed): %s", str(e))
+            return False
 
     async def increment_report_rate_limit(self, user_id: str, repo_id: str) -> None:
         """Record a report generation event for rate limit tracking."""
@@ -1256,9 +1235,22 @@ class SupabasePGClient:
         dates_14 = [(today - timedelta(days=i)) for i in range(13, -1, -1)]
         timeline_dict = {d.isoformat(): {"date": d.strftime("%b %d"), "iso_date": d.isoformat(), "pageviews": 0, "uniques_set": set()} for d in dates_14}
 
+        now_utc = datetime.now(timezone.utc)
+        d7_cutoff = (now_utc - timedelta(days=7)).isoformat()
+        d30_cutoff = (now_utc - timedelta(days=30)).isoformat()
+        today_iso = today.isoformat()
+
         pageviews_rows: list[dict] = []
         try:
-            pv_res = self._client.table("page_views").select("path, visitor_hash, created_at").execute()
+            # Bound analytics scan to rolling 30-day window and cap rows to prevent OOM DoS
+            pv_res = (
+                self._client.table("page_views")
+                .select("path, visitor_hash, created_at")
+                .gte("created_at", d30_cutoff)
+                .order("created_at", desc=True)
+                .limit(20_000)
+                .execute()
+            )
             if pv_res and pv_res.data:
                 pageviews_rows = pv_res.data
         except Exception as e:
@@ -1273,11 +1265,6 @@ class SupabasePGClient:
         d30_pv = 0
         d30_uniques = set()
         page_counts: dict[str, int] = {}
-
-        now_utc = datetime.now(timezone.utc)
-        d7_cutoff = (now_utc - timedelta(days=7)).isoformat()
-        d30_cutoff = (now_utc - timedelta(days=30)).isoformat()
-        today_iso = today.isoformat()
 
         for row in pageviews_rows:
             v_hash = row.get("visitor_hash", "anon")
@@ -1379,7 +1366,7 @@ class SupabasePGClient:
         default_repo_name = "Repository"
         try:
             repo_res = (
-                self._client.table("repositories")
+                self._client.table("repos")
                 .select("id, github_url, branch, status, created_at")
                 .eq("user_id", user_id)
                 .order("created_at", desc=True)

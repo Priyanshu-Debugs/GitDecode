@@ -49,7 +49,7 @@ async def github_webhook(
     pg: SupabasePGClient = Depends(get_pg),
 ) -> dict[str, Any]:
     settings = get_settings()
-    webhook_secret = (settings.GITHUB_WEBHOOK_SECRET or "").strip()
+    webhook_secret = settings.GITHUB_WEBHOOK_SECRET.get_secret_value().strip()
     if not webhook_secret:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

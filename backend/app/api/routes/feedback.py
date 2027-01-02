@@ -7,9 +7,11 @@ Validates fields and emails submissions directly to gitdecode.support@gmail.com.
 
 import re
 import logging
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, field_validator
 
+from app.core.config import get_settings
+from app.core.rate_limit import enforce_rate_limit
 from app.services.email_service import send_feedback_email
 
 logger = logging.getLogger(__name__)
@@ -27,7 +29,7 @@ class FeedbackCreate(BaseModel):
     @field_validator("name")
     @classmethod
     def validate_name(cls, v: str) -> str:
-        trimmed = v.strip()
+        trimmed = v.replace("\r", " ").replace("\n", " ").strip()
         if not trimmed:
             raise ValueError("User name cannot be empty.")
         if len(trimmed) < 2:
@@ -76,8 +78,16 @@ class FeedbackCreate(BaseModel):
     summary="Submit user feedback",
     description="Submit feedback from the website. Form data is validated and emailed to gitdecode.support@gmail.com.",
 )
-async def submit_feedback(body: FeedbackCreate) -> dict[str, str]:
+async def submit_feedback(body: FeedbackCreate, request: Request) -> dict[str, str]:
     """Process feedback submission and send email notification."""
+    settings = get_settings()
+    enforce_rate_limit(
+        request,
+        scope="feedback_submit",
+        max_requests=5,
+        window_seconds=600,
+        trust_forwarded=settings.TRUST_PROXY_HEADERS,
+    )
     logger.info("Feedback received from %s <%s>", body.name, body.email)
     
     # Send email notification to gitdecode.support@gmail.com
